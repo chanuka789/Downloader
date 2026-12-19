@@ -25,11 +25,16 @@ class Resolver(private val engines: Engines, private val sessions: Sessions, pri
             val reader = Instagram(SocialHttp(Site.INSTAGRAM, session.cookies, session.userAgent))
             return try {
                 reader.read(ig, link.url)
-            } catch (e: ReadProblem.SignInNeeded) {
-                throw e
             } catch (e: ReadProblem) {
-                // Fall back to yt-dlp for reels and video posts.
-                if (ig is IgLink.Post) ytdlp(link, processId) else throw e
+                if (ig !is IgLink.Post || e is ReadProblem.Offline) throw e
+                // Last try for reels and video posts: yt-dlp with the same sign-in.
+                try {
+                    ytdlp(link, processId)
+                } catch (y: ReadProblem) {
+                    val detail = listOfNotNull(e.detail ?: e.message, "3 yt-dlp: " + (y.detail ?: y.message)).joinToString("\n")
+                    throw if (e is ReadProblem.SignInNeeded) ReadProblem.SignInNeeded(Site.INSTAGRAM, e.message ?: "", detail)
+                    else ReadProblem.Failed(e.message ?: "Instagram didn't give Fitch this post.", detail)
+                }
             }
         }
         return when (ig) {

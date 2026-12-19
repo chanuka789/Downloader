@@ -130,3 +130,13 @@ class YtDlpErrorsTest {
         assertTrue(r is ReadProblem.Offline)
     }
 }
+
+class SpeedOptionsTest {
+    @Test fun reusesSavedReadingAndDownloadsInParallel() {
+        val r = DownloadRequest(url = "u", site = Site.YOUTUBE, title = "t", engine = "YTDLP")
+        val o = Formats.options(r, "/out", null, null, infoJson = "/cache/info/x.json").toMap()
+        assertEquals("/cache/info/x.json", o["--load-info-json"])
+        assertEquals("8", o["--concurrent-fragments"])
+        assertFalse(Formats.options(r, "/out", null, null).toMap().containsKey("--load-info-json"))
+    }
+}

@@ -38,6 +38,8 @@ data class Preview(
     val kindLine: String = "",
     val usedSignIn: Boolean = false,
     val privateAccount: Boolean = false,
+    /** What yt-dlp found, saved so the download doesn't ask the site again (faster start). */
+    val infoJson: String? = null,
 )
 
 enum class Mode { VIDEO, AUDIO, PHOTO }
@@ -58,6 +60,7 @@ data class DownloadRequest(
     val items: List<MediaItem> = emptyList(),
     val author: String? = null,
     val useSignIn: Boolean = false,
+    val infoJson: String? = null,
 )
 
 /** Why a link couldn't be read, in words for the popup. */

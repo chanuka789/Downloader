@@ -67,6 +67,8 @@ class Engines(private val context: Context) {
             addOption("--socket-timeout", "20")
             if (cookieFile != null) addOption("--cookies", cookieFile.absolutePath)
             if (userAgent != null) addOption("--add-header", "User-Agent:$userAgent")
+            // Split YouTube files into parts, so they can be downloaded in parallel.
+            if (site == Site.YOUTUBE) addOption("--extractor-args", "youtube:formats=dashy")
         }
         val res = try {
             YoutubeDL.getInstance().execute(req, processId, null)
@@ -75,7 +77,19 @@ class Engines(private val context: Context) {
         } catch (e: YoutubeDLException) {
             throw YtDlpErrors.classify(e.message ?: "", site, signedIn = cookieFile != null)
         }
-        YtDlpJson.parse(res.out, url, site)
+        val preview = YtDlpJson.parse(res.out, url, site)
+        val saved = runCatching {
+            val dir = File(context.cacheDir, "info").apply { mkdirs() }
+            val start = res.out.indexOf('{')
+            File(dir, "${processId.filter { it.isLetterOrDigit() || it == '-' }}-${System.nanoTime()}.json").apply { writeText(res.out.substring(start)) }.absolutePath
+        }.getOrNull()
+        preview.copy(infoJson = saved)
+    }
+
+    /** Removes saved page readings older than two hours (the links inside them expire). */
+    fun cleanInfo(maxAgeMs: Long = 2 * 3600_000L) {
+        val now = System.currentTimeMillis()
+        File(context.cacheDir, "info").listFiles()?.forEach { if (now - it.lastModified() > maxAgeMs) it.delete() }
     }
 
     /** Downloads with yt-dlp into [outDir]. [onProgress] gets 0..1, total bytes, speed text and seconds left. */
@@ -89,8 +103,11 @@ class Engines(private val context: Context) {
     ): List<File> = withContext(Dispatchers.IO) {
         ensureStarted()
         outDir.mkdirs()
-        val req = YoutubeDLRequest(r.url)
-        Formats.options(r, outDir.absolutePath, cookieFile?.absolutePath, userAgent).forEach { (k, v) -> if (v == null) req.addOption(k) else req.addOption(k, v) }
+        // A saved reading is used while it's fresh (under two hours old); otherwise the site is read again.
+        val info = r.infoJson?.let { File(it) }?.takeIf { it.isFile && System.currentTimeMillis() - it.lastModified() < 2 * 3600_000L }
+        val req = if (info != null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(r.url)
+        if (info == null && r.site == Site.YOUTUBE) req.addOption("--extractor-args", "youtube:formats=dashy")
+        Formats.options(r, outDir.absolutePath, cookieFile?.absolutePath, userAgent, info?.absolutePath).forEach { (k, v) -> if (v == null) req.addOption(k) else req.addOption(k, v) }
         try {
             val scope = this
             YoutubeDL.getInstance().execute(req, processId) { progress, eta, line ->

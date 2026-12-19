@@ -83,6 +83,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 main.forEachIndexed { i, f -> saved += repo.saver.save(f, request.site, if (main.size > 1) "$base ${i + 1}" else base) }
             }
             dao.done(id, repo.json.encodeToString(ListSerializer(SavedFile.serializer()), saved))
+            request.infoJson?.let { File(it).delete() }
             val size = saved.sumOf { it.size }
             Notifier.done(applicationContext, id, "Saved · ${sizeText(size)}", job.title, saved.firstOrNull()?.uri, saved.firstOrNull()?.mime)
             return Result.success()

@@ -76,3 +76,21 @@ class SocialParseTest {
         assertEquals("https://scontent.fbcdn.net/x.jpg?a=1&b=2", media.single().url)
     }
 }
+
+class InstagramQueryTest {
+    @Test fun postQueryCarousel() {
+        val node = kotlinx.serialization.json.Json.parseToJsonElement("""
+          {"__typename":"XDTGraphSidecar","id":"1","owner":{"username":"a","is_private":false},
+           "edge_sidecar_to_children":{"edges":[
+             {"node":{"id":"11","is_video":false,"display_url":"https://cdn/d1.jpg","dimensions":{"width":1080,"height":1350},
+                      "display_resources":[{"src":"https://cdn/r640.jpg","config_width":640},{"src":"https://cdn/r1080.jpg","config_width":1080}]}},
+             {"node":{"id":"12","is_video":true,"display_url":"https://cdn/t.jpg","video_url":"https://cdn/v.mp4","video_duration":12.0}}]}}
+        """.trimIndent()) as kotlinx.serialization.json.JsonObject
+        val items = InstagramParse.graphItems(node)
+        assertEquals(2, items.size)
+        assertEquals("https://cdn/r1080.jpg", items[0].url)
+        assertTrue(items[1].isVideo)
+        assertEquals("https://cdn/v.mp4", items[1].url)
+        assertEquals("https://cdn/t.jpg", items[1].thumb)
+    }
+}

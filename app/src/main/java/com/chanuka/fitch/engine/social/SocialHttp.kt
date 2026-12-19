@@ -24,17 +24,27 @@ class SocialHttp(
 
     fun cookie(name: String): String? = cookies?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("$name=") }?.substringAfter('=')
 
-    fun getText(url: String, headers: Map<String, String> = emptyMap()): String {
+    fun getText(url: String, headers: Map<String, String> = emptyMap()): String = send(url, headers, null)
+
+    /** A form POST, used for Instagram's own post query. */
+    fun postForm(url: String, form: Map<String, String>, headers: Map<String, String> = emptyMap()): JsonObject {
+        val text = send(url, headers + ("Accept" to "*/*"), form)
+        return parseJson(text, url)
+    }
+
+    private fun send(url: String, headers: Map<String, String>, form: Map<String, String>?): String {
         val host = url.toHttpHost()
         require(url.startsWith("https://") && (host == allowedHost || host.endsWith(".$allowedHost"))) { "Wrong address" }
         val req = Request.Builder().url(url).header("User-Agent", userAgent).header("Accept-Language", "en-US,en;q=0.9")
             .apply { if (cookies != null) header("Cookie", cookies) }
             .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .apply { if (form != null) post(okhttp3.FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()) }
             .build()
         try {
             client.newCall(req).execute().use { res ->
                 val body = res.body?.string() ?: ""
-                val detail = "HTTP ${res.code} from ${res.request.url.host}${res.request.url.encodedPath}"
+                val detail = "HTTP ${res.code} ${res.header("Content-Type")?.substringBefore(';') ?: ""} from ${res.request.url.host}${res.request.url.encodedPath}" +
+                    (serverMessage(body)?.let { ": $it" } ?: "")
                 if (res.code == 401 || res.code == 403 || body.contains("\"require_login\":true") || body.contains("login_required") ||
                     res.request.url.encodedPath.contains("/accounts/login") || res.request.url.encodedPath.startsWith("/login")
                 ) throw ReadProblem.SignInNeeded(site, "Sign in to ${site.label} in Fitch to download this.", detail)
@@ -53,11 +63,22 @@ class SocialHttp(
         }
     }
 
-    fun getJson(url: String, headers: Map<String, String> = emptyMap()): JsonObject {
-        val text = getText(url, headers + ("Accept" to "application/json"))
-        return runCatching { lenientJson.parseToJsonElement(text).jsonObject }
-            .getOrElse { throw ReadProblem.SignInNeeded(site, "Sign in to ${site.label} in Fitch to download this.") }
-    }
+    fun getJson(url: String, headers: Map<String, String> = emptyMap()): JsonObject =
+        parseJson(getText(url, headers + ("Accept" to "application/json")), url)
+
+    /** Not JSON means a web page came back instead of data: say what page it was, so the cause can be seen. */
+    private fun parseJson(text: String, url: String): JsonObject =
+        runCatching { lenientJson.parseToJsonElement(text.removePrefix("for (;;);")).jsonObject }.getOrElse {
+            val title = Regex("""<title>\s*([^<]{1,80}?)\s*</title>""").find(text)?.groupValues?.get(1)?.replace("&bull;", "·")
+            val path = runCatching { java.net.URI(url).path }.getOrDefault("")
+            val what = "A web page came back instead of data from $path" + (title?.let { " (\"$it\")" } ?: "") + ", ${text.length} characters"
+            if (title != null && title.contains("login", ignoreCase = true)) throw ReadProblem.SignInNeeded(site, "${site.label} signed you out. Open Accounts in Fitch and sign in again.", what)
+            throw ReadProblem.Failed("${site.label} sent a page Fitch couldn't read.", what)
+        }
+
+    /** The short "message" Instagram or Facebook put in an error answer, if any (no cookies are in it). */
+    private fun serverMessage(body: String): String? =
+        Regex("\"message\"\\s*:\\s*\"([^\"]{1,120})\"").find(body)?.groupValues?.get(1)
 
     companion object {
         val defaultClient: OkHttpClient = OkHttpClient.Builder()

@@ -5,8 +5,12 @@ package com.chanuka.fitch.engine
  * Kept apart from Android so it can be tested.
  */
 object Formats {
-    fun options(r: DownloadRequest, outDir: String, cookieFile: String?, userAgent: String?): List<Pair<String, String?>> {
+    fun options(r: DownloadRequest, outDir: String, cookieFile: String?, userAgent: String?, infoJson: String? = null): List<Pair<String, String?>> {
         val o = mutableListOf<Pair<String, String?>>()
+        // Reuse what the popup already read: no second, slow visit to the site.
+        if (infoJson != null) o += "--load-info-json" to infoJson
+        // Download up to 8 parts at the same time.
+        o += "--concurrent-fragments" to "8"
         o += "--no-playlist" to null
         o += "--no-mtime" to null
         o += "--newline" to null

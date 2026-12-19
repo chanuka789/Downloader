@@ -130,7 +130,7 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
             DownloadRequest(
                 url = p.url, site = p.site, title = p.title, thumbnail = p.thumbnail, engine = "YTDLP",
                 mode = if (mode == Mode.AUDIO) "AUDIO" else "VIDEO", height = height, container = container,
-                audioFormat = audioFormat, bitrate = bitrate, author = p.author, useSignIn = p.usedSignIn,
+                audioFormat = audioFormat, bitrate = bitrate, author = p.author, useSignIn = p.usedSignIn, infoJson = p.infoJson,
             )
         }
         if (!auto && p.engine == EngineKind.YTDLP) {

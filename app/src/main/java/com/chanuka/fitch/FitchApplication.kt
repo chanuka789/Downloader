@@ -19,6 +19,7 @@ class FitchApplication : Application() {
         // Start the engine early so the popup is quick; first start unpacks Python (a few seconds).
         scope.launch {
             Sessions.cleanCookieFiles(this@FitchApplication)
+            repo.engines.cleanInfo()
             runCatching { repo.engines.ensureStarted() }
         }
         Jobs.scheduleEngineUpdates(this, repo.prefs.settings.value.autoUpdateEngine)
