@@ -1,7 +1,7 @@
 # Fitch — Android downloader app plan
 
 Plan date: 19 Dec 2026
-Status: plan agreed, not started. Built milestone by milestone (see section 11).
+Status: plan agreed, design ready, not started. Built milestone by milestone (see section 12).
 
 Fitch is a personal Android app, written in Kotlin, that downloads videos, audio, photos and stories from links. Everything runs on the phone. There is **no server**, no hosting and no monthly cost. It is for one person only (the owner) and is installed from GitHub Releases, not Google Play.
 
@@ -9,11 +9,12 @@ The design is the same as **Tally** (the gmail-budget-tracker app): the same col
 
 ## 1. What the app does
 
-- **Paste a link** or **share a link** from any app (YouTube, Instagram, Facebook, TikTok, X and others) to Fitch.
-- Shows the title, thumbnail, length and the qualities you can pick.
+- **Share a link** from any app (YouTube, Instagram, Facebook, TikTok, X and others) to Fitch, or paste one.
+- A **small popup** opens over that app and shows the title, thumbnail, type (video, audio, photo), quality, format and file size, so you choose before downloading (section 3).
 - Downloads **video**, **audio only** (mp3, m4a, opus) or **photos**.
 - **Instagram:** posts, carousels (many photos or videos in one post), reels, stories, highlights, and profile photos. It works for **private accounts you follow**, once you sign in.
-- **Facebook:** videos, reels, photos and albums. Stories are **experimental** (see section 5).
+- **Facebook:** videos, reels, photos and albums. Stories are **experimental** (see section 6).
+- Design: the same as Tally. Mock-ups of the popup and home screen are on the design canvas linked in section 3.
 - Saves files to `Download/Fitch/` (and photos also show in the Gallery).
 - Downloads list with progress, cancel, retry and history.
 - Notifications with progress, plus a "done" notification that opens the file.
@@ -68,15 +69,72 @@ Link → Link checker
 
 Both yt-dlp and gallery-dl can be **updated inside the app**, without a new APK. This matters because Instagram, Facebook and YouTube change often.
 
-## 3. Screens (Tally style)
+## 3. Share popup (the main way to use Fitch)
 
-1. **Home:** a big "Paste link" field (it reads the clipboard), the last 5 downloads, and an engine status line ("yt-dlp up to date").
-2. **Preview sheet:** thumbnail, title, account name. Choose Video / Audio / Photo, the quality, and for carousels and stories, tick the items you want.
-3. **Downloads:** running, waiting, done and failed tabs. Tap an item to open, share or delete the file.
-4. **Accounts:** Instagram and Facebook cards: "Signed in as @name", "Sign out", "Session last checked".
-5. **Settings:** default quality, audio format, save folder, engine updates (Stable / Nightly), app lock, "Delete all data".
+Design canvas (4 screens): https://claude.ai/artifact/MHkAfq4fK2hGiL1B1hom4T
 
-## 4. Parts reused from Tally and Seal
+You don't open Fitch first. In YouTube, Instagram, Facebook or any app, tap **Share → Fitch**. A **small popup** slides up **over that app**, so you never leave what you were watching. When the download starts, the popup closes and the download keeps going in a notification.
+
+### 3.1 How it is built
+
+- A separate `ShareActivity` with a see-through theme (`Theme.Fitch.Popup`). It receives only `ACTION_SEND` with `text/plain`, the normal Share menu. This is one of the only two ways into the app (see section 7.1).
+- It shows a Compose bottom sheet in Tally's style: glass sheet, 33 dp top corners, grab handle, dimmed app behind.
+- It takes the first `https://` link from the shared text. Apps often add other words around the link, so Fitch finds it.
+- `excludeFromRecents="true"` and its own task, so the popup doesn't stay in the recent-apps list.
+- If the app lock is on and Fitch was locked, the popup asks for your fingerprint first.
+- It opens in under 1 second with a short "Reading link…" shimmer, while yt-dlp or gallery-dl reads the link in the background.
+
+### 3.2 What the popup shows
+
+**Top row:** thumbnail (with length for videos), title, account name, a source chip (YouTube / Instagram / Facebook…), a lock icon for private accounts, and a close (X) button.
+
+**Type tabs:** **Video · Audio · Photo**. Only types the link really has are active. For example, Photo is greyed out for a YouTube video.
+
+**Video tab:**
+- Quality chips with the **file size under each**: 2160p, 1440p, 1080p, 720p, 480p, 360p (only those the video has).
+- A hint, for example "Best for your phone: 1080p".
+- Format: **MP4 · WEBM · MKV**.
+
+**Audio tab:**
+- Bitrate chips with sizes: 320k, 256k, 128k.
+- Format: **MP3 · M4A · OPUS**.
+
+**Instagram / Facebook posts with many items (carousel, album, stories):**
+- A grid of all items with tick boxes. Videos show their length, and stories show their age ("3h").
+- "Select all / Clear", and a count like "4 of 6 selected · 3 photos, 1 video".
+- Quality: Original (photos JPG, videos MP4).
+
+**Info card:** file size, details (for example "H.264 + AAC" or "MP3 · 320 kbps"), and where it saves (for example `Download/Fitch/YouTube`).
+
+**Remember this choice for YouTube** (per site). When it's on, the next share from that site can skip the popup and start at once. A long press on the notification brings the popup back.
+
+**Big button:** "Download · 148 MB" or "Download 4 items · 22.1 MB". Below it, a small "More options in Fitch" link (subtitles, playlist, file name).
+
+**Green note** for private accounts: "Private account — using your Instagram sign-in, kept encrypted".
+
+### 3.3 Popup states
+
+| State | What you see |
+| --- | --- |
+| Reading link | Shimmer placeholders, then the details (usually 1–4 seconds) |
+| Ready | Tabs, quality, format, info card, Download button |
+| Downloading | Progress bar, "92 of 148 MB · 4.1 MB/s · 14 s left", **Cancel** and **Hide** |
+| Done | Green tick, "Saved · 148 MB", folder, **Open** and **Share**. It closes by itself after 3 seconds |
+| Sign in needed | "This post is from a private account. Sign in once in Fitch, then share it again." **Sign in** |
+| Not supported / error | A plain-language reason ("This link has no video or photos", "No internet") and **Try again** |
+
+Notification while downloading: "Fitch · Downloading 2 of 4 · 62%", with **Cancel**. When it's done: "Saved", with **Open**.
+
+## 4. App screens (Tally style)
+
+1. **Home:** a "Link" field with a Paste button and **Check link** (this opens the same popup), "Now" (running downloads), "Recent" (last downloads), and an "Engines up to date" badge.
+2. **Downloads:** running, waiting, done and failed tabs. Tap an item to open, share or delete the file.
+3. **Accounts:** Instagram and Facebook cards: "Signed in as @name", "Sign out", "Session last checked".
+4. **Settings:** default quality and format per site, "Remember choice" per site, audio format, save folder, engine updates (Stable / Nightly), app lock, "Delete all data".
+
+Bottom bar: **Home · Downloads · Accounts · Settings** (Tally's glass bar).
+
+## 5. Parts reused from Tally and Seal
 
 From **Tally** (same owner, copy freely):
 - `ui/theme/*` (colours, DM Sans font, Lucide icons, glass), shared components, haptics
@@ -95,7 +153,7 @@ From **Seal** (GPL-3.0, keep the licence and credit):
 
 Fitch keeps Seal's GPL-3.0 `LICENSE` file and this credit line in the README and the About screen: "Download engine based on Seal by JunkFood02 (GPL-3.0)". Seal's name and icon are **not** used.
 
-## 5. Instagram and Facebook login (private accounts)
+## 6. Instagram and Facebook login (private accounts)
 
 ### How sign-in works
 
@@ -125,11 +183,11 @@ This lowers the risk but can't remove it. **This needs verification in real use.
 
 No open-source tool reads Facebook stories today. Fitch will try its own reader on the logged-in mobile site (`m.facebook.com`) in milestone 8. It may break when Facebook changes its pages. If it can't be made reliable, we'll leave it out and say so.
 
-## 6. Security plan
+## 7. Security plan
 
-Goal: **nobody outside your phone can get into Fitch, your downloads or your Instagram/Facebook sessions.** No app can promise "100%" security. These measures make Fitch very hard to attack, and the remaining risks are listed honestly in section 6.3.
+Goal: **nobody outside your phone can get into Fitch, your downloads or your Instagram/Facebook sessions.** No app can promise "100%" security. These measures make Fitch very hard to attack, and the remaining risks are listed honestly in section 7.3.
 
-### 6.1 Nothing to attack from outside
+### 7.1 Nothing to attack from outside
 
 | Measure | What it means |
 | --- | --- |
@@ -140,7 +198,7 @@ Goal: **nobody outside your phone can get into Fitch, your downloads or your Ins
 | **HTTPS only** | A network security config blocks plain `http://` and does **not** trust user-installed certificates. So a fake Wi-Fi or a spy certificate can't read the traffic. |
 | **No analytics, no ads, no crash upload** | Fitch sends nothing about you anywhere. Crash logs stay on the phone. |
 
-### 6.2 Your data on the phone
+### 7.2 Your data on the phone
 
 | Measure | What it means |
 | --- | --- |
@@ -156,21 +214,21 @@ Goal: **nobody outside your phone can get into Fitch, your downloads or your Ins
 | **Signed with your key** | Only APKs signed with your release key can update Fitch. The key is kept in GitHub Secrets, never in the repo. |
 | **No secrets in the repo** | Like Tally: no keys, passwords or cookies are committed. |
 
-### 6.3 Risks that remain (honest list)
+### 7.3 Risks that remain (honest list)
 
 - Someone who has your **unlocked phone and your fingerprint or PIN** can use Fitch, just like your other apps.
 - A phone that is **rooted or infected** with malware can be read by that malware. Keep Android updated and install apps only from trusted places.
 - **Instagram or Facebook** may log you out or ask for a security check. That is their system, not an attack on Fitch.
 - yt-dlp and gallery-dl are open-source projects. Fitch trusts their official releases.
 
-### 6.4 Security checks before each release
+### 7.4 Security checks before each release
 
 - Check the manifest: only the launcher and the share target are exported.
 - Search the code and logs for cookie names (`sessionid`, `xs`, `c_user`) to make sure none are printed.
 - Run tests: the cookie store encrypts and decrypts, and sign out leaves no files.
 - Check the dependencies for known security problems (GitHub Dependabot).
 
-## 7. Downloads and storage
+## 8. Downloads and storage
 
 - Files go to `Download/Fitch/Instagram/`, `Download/Fitch/Facebook/`, `Download/Fitch/YouTube/` and so on, saved through MediaStore. No broad storage permission is needed on Android 10 and newer.
 - File names: `account – title – date.ext` (short and safe).
@@ -178,7 +236,7 @@ Goal: **nobody outside your phone can get into Fitch, your downloads or your Ins
 - Downloads keep running in the background with a foreground notification ("Downloading 2 of 5…").
 - If the network drops, the job waits and tries again (up to 3 times).
 
-## 8. Permissions
+## 9. Permissions
 
 | Permission | Why |
 | --- | --- |
@@ -190,36 +248,36 @@ Goal: **nobody outside your phone can get into Fitch, your downloads or your Ins
 
 Fitch does **not** ask for contacts, location, camera, microphone, SMS or "read all files".
 
-## 9. App size
+## 10. App size
 
 yt-dlp, Python and ffmpeg are built in, so the APK is bigger than Tally. We'll build **one APK per processor type** (ABI splits). Your phone only needs the `arm64-v8a` APK. Expected size: roughly 30–70 MB. This needs verification in milestone 2.
 
-## 10. Testing
+## 11. Testing
 
 - **Unit tests:** the link checker (which engine for which link), file names, the cookie store, quality choice, and reading yt-dlp/gallery-dl output.
 - **Screen pictures:** Roborazzi screenshots of every screen in light and dark mode, like Tally.
 - **Real tests on your phone:** a checklist per milestone (public reel, private post, story, carousel, Facebook video, YouTube 1080p, audio only).
 
-## 11. Milestones
+## 12. Milestones
 
 | # | Milestone | Result you can try |
 | --- | --- | --- |
 | 1 | **Skeleton** | App named Fitch with its own icon, Tally theme, bottom bar (Home, Downloads, Accounts, Settings), app lock, signed debug APK from GitHub Actions |
 | 2 | **Engines** | yt-dlp + ffmpeg start on the phone. **Test** that gallery-dl runs on the bundled Python. If it doesn't, we switch to Fitch's own Kotlin readers for Instagram and Facebook. "Update engines" button |
-| 3 | **First download** | Paste a YouTube or public reel link → preview → pick quality → file in `Download/Fitch/` with a notification |
-| 4 | **Share menu + options** | "Share to Fitch" from any app, audio only (mp3/m4a/opus), quality presets |
+| 3 | **Share popup + first download** | Share a YouTube or public reel link → the popup opens over the app → Video tab, quality chips with sizes, format, info card → Download → progress, done state, notification, file in `Download/Fitch/` |
+| 4 | **Popup: full options** | Audio tab (MP3/M4A/OPUS, bitrates), "Remember this choice" per site, error and "Sign in needed" states, Home "Check link" opens the same popup |
 | 5 | **Downloads screen** | Queue, progress, cancel, retry, history, open/share/delete |
-| 6 | **Instagram sign-in + full Instagram** | Secure sign-in, private posts you follow, photo posts, carousels (choose items), stories, highlights |
+| 6 | **Instagram sign-in + full Instagram** | Secure sign-in, private posts you follow, photo posts, the popup's item grid for carousels and stories (tick the items you want), highlights |
 | 7 | **Facebook** | Facebook sign-in, videos, reels, photos and albums |
 | 8 | **Facebook stories (experimental)** | Own reader. Kept only if it works reliably |
-| 9 | **Security review + release 1.0** | The section 6.4 checklist, engine auto-update, signed release APK on GitHub Releases |
+| 9 | **Security review + release 1.0** | The section 7.4 checklist, engine auto-update, signed release APK on GitHub Releases |
 
-## 12. Your one-time setup
+## 13. Your one-time setup
 
 1. **Release key:** create a signing key once (I'll give the exact command) and add it to the repo's GitHub Secrets, like Tally.
 2. **Install:** download the APK from GitHub Releases and allow "Install unknown apps" for your browser or Files app, once.
 3. **Sign in:** open Fitch → Accounts → sign in to Instagram and Facebook.
 
-## 13. Legal note
+## 14. Legal note
 
 Fitch is for personal use. Downloading from YouTube, Instagram and Facebook can go against their terms of use. Only download content you have the right to keep, and don't re-upload other people's content. Fitch's code is GPL-3.0, because it uses parts of Seal and youtubedl-android. The repo can stay private while the app is only for you.

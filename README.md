@@ -8,4 +8,6 @@ A personal Android app, written in Kotlin with Jetpack Compose, that downloads v
 
 ## Status
 
-Plan agreed. Milestone 1 (skeleton) is next.
+Plan agreed and share popup designed. Milestone 1 (skeleton) is next.
+
+- Design canvas: https://claude.ai/artifact/MHkAfq4fK2hGiL1B1hom4T
