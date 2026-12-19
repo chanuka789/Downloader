@@ -55,6 +55,7 @@ import com.chanuka.fitch.Repo
 import com.chanuka.fitch.data.DownloadJob
 import com.chanuka.fitch.data.SavedFile
 import com.chanuka.fitch.data.Status
+import com.chanuka.fitch.data.normal
 import com.chanuka.fitch.engine.EngineKind
 import com.chanuka.fitch.engine.MediaItem
 import com.chanuka.fitch.engine.Mode
@@ -100,7 +101,7 @@ fun DownloadSheet(
         AnimatedContent(model.phase, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, contentKey = { it::class }, label = "phase") { phase ->
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 when (phase) {
-                    is Phase.Reading -> Reading(model, phase.peek, onClose)
+                    is Phase.Reading -> Reading(model, phase.peek, phase.starting, onClose)
                     is Phase.Problem -> Problem(phase, onClose, onSignIn, model::retry)
                     is Phase.Ready -> Ready(model, phase.preview, onClose)
                     is Phase.Downloading -> Downloading(phase, onClose, autoCloseWhenDone)
@@ -135,7 +136,7 @@ private fun Header(title: String, siteLabel: String, author: String?, thumb: Str
 }
 
 @Composable
-private fun ColumnScope.Reading(model: SheetModel, peek: com.chanuka.fitch.engine.Peek?, onClose: () -> Unit) {
+private fun ColumnScope.Reading(model: SheetModel, peek: com.chanuka.fitch.engine.Peek?, starting: String?, onClose: () -> Unit) {
     val c = LocalTallyColors.current
     val t = rememberInfiniteTransition(label = "shimmer").animateFloat(0.35f, 0.8f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "a")
     if (peek != null) Header(peek.title, model.site.label, peek.author, peek.thumbnail, null, false, onClose)
@@ -150,13 +151,16 @@ private fun ColumnScope.Reading(model: SheetModel, peek: com.chanuka.fitch.engin
     Box(Modifier.fillMaxWidth().height(48.dp).graphicsLayer { alpha = t.value }.clip(RoundedCornerShape(16.dp)).background(c.track))
     Text("Reading the qualities from ${model.site.label}…", style = MaterialTheme.typography.bodyMedium, color = c.soft, modifier = Modifier.align(Alignment.CenterHorizontally))
     val social = model.site == com.chanuka.fitch.engine.Site.INSTAGRAM || model.site == com.chanuka.fitch.engine.Site.FACEBOOK
-    if (!social) {
-        val d = remember { with(Repo.get(model.repoContext).prefs.settings.value.defaults) { com.chanuka.fitch.data.Choice(mode, height, container, audioFormat, bitrate) }.let { it.copy(audioFormat = if (it.audioFormat == "OPUS") "OPUS" else "M4A", container = if (it.container == "WEBM") "WEBM" else "MP4") } }
-        // No need to wait: download now with your usual choice.
-        PrimaryButton(
-            if (d.mode == "AUDIO") "Download now · ${d.audioFormat}" else "Download now · ${d.height}p ${d.container}",
-            { model.downloadNow() }, Modifier.fillMaxWidth(), icon = Lucide.Zap,
-        )
+    if (starting != null) Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.iconTint).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Lucide.Zap, null, tint = c.accent, modifier = Modifier.size(18.dp))
+        Text("Downloading $starting as soon as ${model.site.label} answers. You can close this.", style = MaterialTheme.typography.bodyMedium, color = c.accent)
+    } else if (!social) {
+        val d = remember { Repo.get(model.repoContext).prefs.settings.value.defaults.normal() }
+        // No need to wait: the download starts the moment the reading finishes.
+        PrimaryButton("Download now · " + model.summaryOf(d), { model.downloadNow() }, Modifier.fillMaxWidth(), icon = Lucide.Zap)
     }
 }
 

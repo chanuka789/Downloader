@@ -60,7 +60,11 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
     }
 
     /** Asks yt-dlp what is behind a link, without downloading. */
-    suspend fun info(url: String, site: Site, cookieFile: File?, userAgent: String?, processId: String): Preview = withContext(Dispatchers.IO) {
+    /**
+     * Asks yt-dlp what is behind a link. With [fast] on YouTube, only the "visionos" client is asked:
+     * it needs no JavaScript solving (the slowest step on a phone) and no extra page loads.
+     */
+    suspend fun info(url: String, site: Site, cookieFile: File?, userAgent: String?, processId: String, fast: Boolean = false): Preview = withContext(Dispatchers.IO) {
         val social = site == Site.INSTAGRAM || site == Site.FACEBOOK
         ensureStarted()
         val req = YoutubeDLRequest(url).apply {
@@ -73,12 +77,13 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
             if (cookieFile != null) addOption("--cookies", cookieFile.absolutePath)
             if (userAgent != null) addOption("--add-header", "User-Agent:$userAgent")
             // Without Turbo, split YouTube files into parts so yt-dlp can fetch 8 at once. (aria2c needs whole files.)
-            if (site == Site.YOUTUBE && !turbo()) addOption("--extractor-args", "youtube:formats=dashy")
+            YtDlpArgs.youtube(site, fast, dashy = !turbo())?.let { addOption("--extractor-args", it) }
         }
         val res = try {
             YoutubeDL.getInstance().execute(req, processId, null)
         } catch (e: YoutubeDL.CanceledException) {
-            throw ReadProblem.Failed("Canceled.")
+            // Stopped on purpose (popup closed, or the download took over): not an error to show.
+            throw kotlinx.coroutines.CancellationException("Reading stopped")
         } catch (e: YoutubeDLException) {
             throw YtDlpErrors.classify(e.message ?: "", site, signedIn = cookieFile != null)
         }
@@ -111,7 +116,7 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
         // A saved reading is used while it's fresh (under two hours old); otherwise the site is read again.
         val info = r.infoJson?.let { File(it) }?.takeIf { it.isFile && System.currentTimeMillis() - it.lastModified() < 2 * 3600_000L }
         val req = if (info != null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(r.url)
-        if (info == null && r.site == Site.YOUTUBE && !r.turbo) req.addOption("--extractor-args", "youtube:formats=dashy")
+        if (info == null) YtDlpArgs.youtube(r.site, fast = false, dashy = !r.turbo)?.let { req.addOption("--extractor-args", it) }
         Formats.options(r, outDir.absolutePath, cookieFile?.absolutePath, userAgent, info?.absolutePath, cacheDir).forEach { (k, v) -> if (v == null) req.addOption(k) else req.addOption(k, v) }
         try {
             val scope = this

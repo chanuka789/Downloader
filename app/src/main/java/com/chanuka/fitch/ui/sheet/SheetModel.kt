@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 sealed interface Phase {
     /** [peek] is a quick first look (title and picture) while the full reading goes on. */
-    data class Reading(val peek: com.chanuka.fitch.engine.Peek? = null) : Phase
+    data class Reading(val peek: com.chanuka.fitch.engine.Peek? = null, val starting: String? = null) : Phase
     data class Ready(val preview: Preview) : Phase
     data class Problem(val title: String, val text: String, val signInSite: Site? = null, val detail: String? = null) : Phase
     data class Downloading(val jobId: Long, val autoStarted: String? = null) : Phase
@@ -60,60 +60,62 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
         // A quick first look (YouTube title and picture) in under a second.
         if (!social) scope.launch {
             val peek = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.chanuka.fitch.engine.Peeker.peek(link) }
-            if (peek != null && phase is Phase.Reading) phase = Phase.Reading(peek)
+            (phase as? Phase.Reading)?.let { if (peek != null) phase = it.copy(peek = peek) }
         }
-        // "Remember this choice" is on for this site: start downloading at once, without waiting for the options.
-        val saved = repo.prefs.settings.value.remembered(link.site)
-        if (!social && saved != null) {
-            scope.launch {
-                val peek = kotlinx.coroutines.withTimeoutOrNull(1500) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.chanuka.fitch.engine.Peeker.peek(link) } }
-                startQuick(saved, peek, auto = true)
-            }
-            return
-        }
+        // "Remember this choice" is on for this site: download as soon as the reading is done, with no options step.
+        pending = repo.prefs.settings.value.remembered(link.site)?.takeIf { !social }
+        pending?.let { phase = Phase.Reading(starting = summaryOf(it)) }
         reading = scope.launch {
             try {
                 val p = repo.resolver.read(link, processId)
                 applyDefaults(p)
                 phase = Phase.Ready(p)
-            } catch (e: ReadProblem.SignInNeeded) {
-                phase = Phase.Problem("Sign in needed", e.message ?: "", e.site, e.detail)
-            } catch (e: ReadProblem.Offline) {
-                phase = Phase.Problem("No internet", e.message ?: "", detail = e.detail)
-            } catch (e: ReadProblem.NothingFound) {
-                phase = Phase.Problem("Nothing to download", e.message ?: "", detail = e.detail)
+                pending?.let { c -> applyChoice(p, c); download() }
             } catch (e: ReadProblem) {
-                phase = Phase.Problem("Couldn't read this link", e.message ?: "", detail = e.detail)
+                if (phase is Phase.Downloading) return@launch
+                showProblem(e)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (phase is Phase.Downloading) return@launch
                 phase = Phase.Problem("Couldn't read this link", e.message ?: "Something went wrong. Try again.", detail = e.javaClass.simpleName)
             }
         }
     }
 
-    private var lastLink: com.chanuka.fitch.engine.LinkInfo? = null
-
-    /** Downloads now with your usual choice, without waiting for the list of qualities. */
-    fun downloadNow() {
-        val peek = (phase as? Phase.Reading)?.peek
-        startQuick(repo.prefs.settings.value.defaults.normal(), peek, auto = false)
+    private fun showProblem(e: ReadProblem) {
+        phase = when (e) {
+            is ReadProblem.SignInNeeded -> Phase.Problem("Sign in needed", e.message ?: "", e.site, e.detail)
+            is ReadProblem.Offline -> Phase.Problem("No internet", e.message ?: "", detail = e.detail)
+            is ReadProblem.NothingFound -> Phase.Problem("Nothing to download", e.message ?: "", detail = e.detail)
+            else -> Phase.Problem("Couldn't read this link", e.message ?: "", detail = e.detail)
+        }
     }
 
-    private fun startQuick(c: Choice, peek: com.chanuka.fitch.engine.Peek?, auto: Boolean) {
-        val link = lastLink ?: return
-        reading?.cancel()
-        repo.engines.cancel(processId)
-        val req = DownloadRequest(
-            url = link.url, site = link.site, title = peek?.title ?: link.url, thumbnail = peek?.thumbnail, engine = "YTDLP",
-            mode = c.mode, height = c.height, container = c.container, audioFormat = c.audioFormat, bitrate = c.bitrate,
-            author = peek?.author, turbo = repo.prefs.settings.value.turboNow,
-        )
-        val summary = if (c.mode == "AUDIO") c.audioFormat else "${c.height}p · ${c.container}"
-        scope.launch {
-            val id = repo.start(req, summary)
-            phase = Phase.Downloading(id, if (auto) summary else null)
-        }
+    private var lastLink: com.chanuka.fitch.engine.LinkInfo? = null
+
+    private var pending: Choice? = null
+
+    /**
+     * Download with your usual choice as soon as the reading finishes. The reading keeps going and is
+     * reused by the download, so YouTube is read only once.
+     */
+    fun downloadNow() {
+        val c = repo.prefs.settings.value.defaults.normal()
+        val ready = (phase as? Phase.Ready)?.preview
+        if (ready != null) { applyChoice(ready, c); download(); return }
+        pending = c
+        phase = Phase.Reading((phase as? Phase.Reading)?.peek, summaryOf(c))
+    }
+
+    fun summaryOf(c: Choice) = if (c.mode == "AUDIO") c.audioFormat else "${c.height}p ${c.container}"
+
+    private fun applyChoice(p: Preview, c: Choice) {
+        if (p.engine == EngineKind.DIRECT) return
+        mode = if (c.mode == "AUDIO" || p.videoOptions.isEmpty()) Mode.AUDIO else Mode.VIDEO
+        height = p.videoOptions.firstOrNull { it.height <= c.height }?.height ?: p.videoOptions.lastOrNull()?.height ?: 0
+        container = c.container
+        audioFormat = p.audioOptions.firstOrNull { it.format == c.audioFormat }?.format ?: p.audioOptions.firstOrNull()?.format ?: c.audioFormat
     }
 
     fun retry() = load(lastText)
@@ -133,6 +135,19 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
     }
 
     fun close() {
+        // Closed while waiting to start: hand the download to the background (it reads the link itself).
+        val c = pending
+        val link = lastLink
+        if (c != null && link != null && phase is Phase.Reading) {
+            pending = null
+            val peek = (phase as Phase.Reading).peek
+            val req = DownloadRequest(
+                url = link.url, site = link.site, title = peek?.title ?: link.url, thumbnail = peek?.thumbnail, engine = "YTDLP",
+                mode = c.mode, height = c.height, container = c.container, audioFormat = c.audioFormat, bitrate = c.bitrate,
+                author = peek?.author, turbo = repo.prefs.settings.value.turboNow,
+            )
+            repo.appScope.launch { repo.start(req, summaryOf(c)) }
+        }
         reading?.cancel()
         repo.engines.cancel(processId)
     }
@@ -176,9 +191,11 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
             repo.prefs.update { it.copy(defaults = choice) }
         }
         val summary = summary(p)
+        val auto = pending?.let { summaryOf(it) }
+        pending = null
         scope.launch {
             val id = repo.start(req, summary)
-            phase = Phase.Downloading(id, null)
+            phase = Phase.Downloading(id, auto)
         }
     }
 

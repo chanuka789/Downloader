@@ -66,6 +66,12 @@ class Resolver(private val engines: Engines, private val sessions: Sessions, pri
         val session = sessions.get(link.site)
         val cookies = session?.let { sessions.cookieFile(link.site, processId) }
         return try {
+            if (link.site == Site.YOUTUBE) {
+                // Fast read first; the full read (with JavaScript solving) only if it missed qualities.
+                val fast = runCatching { engines.info(link.url, link.site, cookies, session?.userAgent, processId, fast = true) }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
+                if (fast != null && YtDlpArgs.fastIsEnough(fast)) return fast
+            }
             engines.info(link.url, link.site, cookies, session?.userAgent, processId).copy(usedSignIn = session != null)
         } finally {
             cookies?.delete()

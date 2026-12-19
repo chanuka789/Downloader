@@ -30,6 +30,8 @@ class Repo private constructor(val context: Context) {
     }
     val resolver by lazy { Resolver(engines, sessions, userAgent) }
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    /** For work that must finish even when the popup closes (starting a download). */
+    val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     /** Saves the job and starts it in the background. Returns its id. */
     suspend fun start(request: DownloadRequest, summary: String): Long {

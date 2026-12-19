@@ -176,3 +176,22 @@ class TurboTest {
         assertEquals("4.1 MB/s", speed)
     }
 }
+
+class FastReadTest {
+    @Test fun youtubeArgs() {
+        assertEquals("youtube:player_client=visionos;player_skip=webpage,configs", com.chanuka.fitch.engine.YtDlpArgs.youtube(Site.YOUTUBE, fast = true, dashy = false))
+        assertEquals("youtube:player_client=visionos;player_skip=webpage,configs;formats=dashy", com.chanuka.fitch.engine.YtDlpArgs.youtube(Site.YOUTUBE, fast = true, dashy = true))
+        assertEquals(null, com.chanuka.fitch.engine.YtDlpArgs.youtube(Site.INSTAGRAM, fast = true, dashy = true))
+    }
+
+    @Test fun fastReadMustHave720AndSound() {
+        val p = YtDlpJson.parse(ytJson(), "u", Site.YOUTUBE)
+        assertTrue(com.chanuka.fitch.engine.YtDlpArgs.fastIsEnough(p))
+        assertFalse(com.chanuka.fitch.engine.YtDlpArgs.fastIsEnough(p.copy(videoOptions = p.videoOptions.filter { it.height < 720 })))
+        assertFalse(com.chanuka.fitch.engine.YtDlpArgs.fastIsEnough(p.copy(audioOptions = emptyList())))
+    }
+
+    private fun ytJson() = """{"id":"a","title":"t","duration":100,"formats":[
+        {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","filesize":1000},
+        {"format_id":"137","ext":"mp4","vcodec":"avc1","acodec":"none","height":1080,"filesize":9000}]}"""
+}
