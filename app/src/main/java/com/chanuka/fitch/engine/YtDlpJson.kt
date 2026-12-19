@@ -24,6 +24,22 @@ object YtDlpJson {
         val start = Regex("""(?m)^\s*\{""").find(text)?.range?.first ?: throw ReadProblem.NothingFound("Nothing to download was found in this link.")
         val root = runCatching { json.parseToJsonElement(text.substring(start).trim()).jsonObject }
             .getOrElse { throw ReadProblem.NothingFound("Nothing to download was found in this link.") }
+        // Instagram and Facebook posts can be photos or several items: list them for the item picker.
+        if (site == Site.INSTAGRAM || site == Site.FACEBOOK) {
+            val items = mediaItems(root)
+            if (items.size > 1 || items.singleOrNull()?.isVideo == false) {
+                val first = (root["entries"] as? JsonArray)?.firstOrNull() as? JsonObject ?: root
+                val author = (root.str("uploader") ?: first.str("uploader") ?: root.str("channel") ?: first.str("channel"))
+                return Preview(
+                    url = url, site = site,
+                    title = (first.str("description") ?: root.str("description") ?: first.str("title") ?: root.str("title"))
+                        ?.lineSequence()?.firstOrNull()?.take(90)?.takeIf { it.isNotBlank() } ?: "${site.label} post",
+                    author = author?.let { if (site == Site.INSTAGRAM && !it.startsWith("@") && !it.contains(' ')) "@$it" else it },
+                    thumbnail = items.first().thumb ?: items.first().url, durationSec = null, engine = EngineKind.DIRECT, items = items,
+                    kindLine = if (items.size > 1) "Post · ${items.size} items" else "Photo",
+                )
+            }
+        }
         val entry = if (root.str("_type") == "playlist") root["entries"]?.let { (it as? JsonArray)?.firstOrNull()?.jsonObject } ?: root else root
         val duration = entry.num("duration")
         val formats = (entry["formats"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
@@ -62,6 +78,32 @@ object YtDlpJson {
             hasAudio = hasAudio || byHeight.isEmpty(),
             kindLine = duration?.let { formatDuration(it) } ?: "",
         )
+    }
+
+    /**
+     * Every photo and video in a post. yt-dlp lists a photo's full-size picture as its biggest
+     * "thumbnail", and a video's file in "formats" (one that already has sound is preferred).
+     */
+    fun mediaItems(root: JsonObject): List<MediaItem> {
+        val entries = (root["entries"] as? JsonArray)?.mapNotNull { it as? JsonObject }?.takeIf { it.isNotEmpty() } ?: listOf(root)
+        return entries.mapNotNull { e ->
+            val thumb = (e["thumbnails"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+                ?.filter { it.str("url")?.startsWith("https://") == true }
+                ?.maxByOrNull { (it.int("width") ?: 0) * (it.int("height") ?: 0) }
+            val thumbUrl = thumb?.str("url") ?: e.str("thumbnail")
+            val formats = (e["formats"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+                ?.filter { it.str("url")?.startsWith("https://") == true && it.str("vcodec") != "none" && it.str("ext") != "mhtml" && it.str("protocol").let { p -> p == null || p.startsWith("http") } }
+                ?: emptyList()
+            val video = formats.filter { it.str("acodec") != "none" }.maxByOrNull { (it.int("height") ?: 0) * 10000 + (it.int("width") ?: 0) }
+                ?: formats.maxByOrNull { it.int("height") ?: 0 }
+            when {
+                video != null -> MediaItem(url = video.str("url")!!, isVideo = true, thumb = thumbUrl, width = video.int("width") ?: 0, height = video.int("height") ?: 0,
+                    durationSec = e.num("duration"), takenAt = e.long("timestamp"), id = e.str("id"))
+                thumbUrl != null && thumbUrl.startsWith("https://") -> MediaItem(url = thumbUrl, isVideo = false, thumb = thumbUrl,
+                    width = thumb?.int("width") ?: 0, height = thumb?.int("height") ?: 0, takenAt = e.long("timestamp"), id = e.str("id"))
+                else -> null
+            }
+        }
     }
 
     private fun bucket(h: Int): Int = standard.firstOrNull { h >= it - 8 } ?: 144

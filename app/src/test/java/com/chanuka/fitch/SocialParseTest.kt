@@ -77,20 +77,38 @@ class SocialParseTest {
     }
 }
 
-class InstagramQueryTest {
-    @Test fun postQueryCarousel() {
-        val node = kotlinx.serialization.json.Json.parseToJsonElement("""
-          {"__typename":"XDTGraphSidecar","id":"1","owner":{"username":"a","is_private":false},
-           "edge_sidecar_to_children":{"edges":[
-             {"node":{"id":"11","is_video":false,"display_url":"https://cdn/d1.jpg","dimensions":{"width":1080,"height":1350},
-                      "display_resources":[{"src":"https://cdn/r640.jpg","config_width":640},{"src":"https://cdn/r1080.jpg","config_width":1080}]}},
-             {"node":{"id":"12","is_video":true,"display_url":"https://cdn/t.jpg","video_url":"https://cdn/v.mp4","video_duration":12.0}}]}}
-        """.trimIndent()) as kotlinx.serialization.json.JsonObject
-        val items = InstagramParse.graphItems(node)
-        assertEquals(2, items.size)
-        assertEquals("https://cdn/r1080.jpg", items[0].url)
-        assertTrue(items[1].isVideo)
-        assertEquals("https://cdn/v.mp4", items[1].url)
-        assertEquals("https://cdn/t.jpg", items[1].thumb)
+
+class YtDlpPhotosTest {
+    @Test fun instagramCarouselFromYtDlp() {
+        val json = """
+          {"_type":"playlist","id":"DhH","uploader":"someone","description":"Garden day\nmore",
+           "entries":[
+             {"id":"1","formats":[],"thumbnails":[{"url":"https://cdn/p1-320.jpg","width":320,"height":400},{"url":"https://cdn/p1-1080.jpg","width":1080,"height":1350}]},
+             {"id":"2","duration":9.5,"thumbnails":[{"url":"https://cdn/v-thumb.jpg","width":1080,"height":1920}],
+              "formats":[{"format_id":"dash-v","url":"https://cdn/v-only.mp4","vcodec":"avc1","acodec":"none","height":1920,"protocol":"https"},
+                         {"format_id":"0","url":"https://cdn/v-sound.mp4","height":1280,"width":720,"protocol":"https"}]}
+           ]}
+        """.trimIndent()
+        val p = com.chanuka.fitch.engine.YtDlpJson.parse(json, "https://www.instagram.com/p/DhH/", com.chanuka.fitch.engine.Site.INSTAGRAM)
+        assertEquals(com.chanuka.fitch.engine.EngineKind.DIRECT, p.engine)
+        assertEquals(2, p.items.size)
+        assertEquals("https://cdn/p1-1080.jpg", p.items[0].url)
+        assertFalse(p.items[0].isVideo)
+        assertEquals("https://cdn/v-sound.mp4", p.items[1].url)
+        assertEquals("Garden day", p.title)
+        assertEquals("@someone", p.author)
+    }
+
+    @Test fun singleInstagramPhoto() {
+        val json = """{"id":"x","uploader":"a","formats":[],"thumbnails":[{"url":"https://cdn/only.jpg","width":1080,"height":1080}]}"""
+        val p = com.chanuka.fitch.engine.YtDlpJson.parse(json, "u", com.chanuka.fitch.engine.Site.INSTAGRAM)
+        assertEquals(1, p.items.size)
+        assertEquals("Photo", p.kindLine)
+    }
+
+    @Test fun youtubeStaysVideo() {
+        val json = """{"id":"y","title":"t","duration":10,"thumbnails":[{"url":"https://i/1.jpg"}],"formats":[{"url":"https://v","vcodec":"avc1","acodec":"none","height":720,"tbr":1000}]}"""
+        val p = com.chanuka.fitch.engine.YtDlpJson.parse(json, "u", com.chanuka.fitch.engine.Site.YOUTUBE)
+        assertEquals(com.chanuka.fitch.engine.EngineKind.YTDLP, p.engine)
     }
 }

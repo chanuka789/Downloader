@@ -24,21 +24,14 @@ class SocialHttp(
 
     fun cookie(name: String): String? = cookies?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("$name=") }?.substringAfter('=')
 
-    fun getText(url: String, headers: Map<String, String> = emptyMap()): String = send(url, headers, null)
+    fun getText(url: String, headers: Map<String, String> = emptyMap()): String = send(url, headers)
 
-    /** A form POST, used for Instagram's own post query. */
-    fun postForm(url: String, form: Map<String, String>, headers: Map<String, String> = emptyMap()): JsonObject {
-        val text = send(url, headers + ("Accept" to "*/*"), form)
-        return parseJson(text, url)
-    }
-
-    private fun send(url: String, headers: Map<String, String>, form: Map<String, String>?): String {
+    private fun send(url: String, headers: Map<String, String>): String {
         val host = url.toHttpHost()
         require(url.startsWith("https://") && (host == allowedHost || host.endsWith(".$allowedHost"))) { "Wrong address" }
         val req = Request.Builder().url(url).header("User-Agent", userAgent).header("Accept-Language", "en-US,en;q=0.9")
             .apply { if (cookies != null) header("Cookie", cookies) }
             .apply { headers.forEach { (k, v) -> header(k, v) } }
-            .apply { if (form != null) post(okhttp3.FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()) }
             .build()
         try {
             client.newCall(req).execute().use { res ->
@@ -64,7 +57,7 @@ class SocialHttp(
     }
 
     fun getJson(url: String, headers: Map<String, String> = emptyMap()): JsonObject =
-        parseJson(getText(url, headers + ("Accept" to "application/json")), url)
+        parseJson(getText(url, mapOf("Accept" to "application/json") + headers), url)
 
     /** Not JSON means a web page came back instead of data: say what page it was, so the cause can be seen. */
     private fun parseJson(text: String, url: String): JsonObject =

@@ -60,10 +60,13 @@ class Engines(private val context: Context) {
 
     /** Asks yt-dlp what is behind a link, without downloading. */
     suspend fun info(url: String, site: Site, cookieFile: File?, userAgent: String?, processId: String): Preview = withContext(Dispatchers.IO) {
+        val social = site == Site.INSTAGRAM || site == Site.FACEBOOK
         ensureStarted()
         val req = YoutubeDLRequest(url).apply {
             addOption("-J")
             addOption("--no-playlist")
+            // Photo posts have no video: still list them, so their pictures can be saved.
+            if (social) addOption("--ignore-no-formats-error")
             addOption("--socket-timeout", "20")
             if (cookieFile != null) addOption("--cookies", cookieFile.absolutePath)
             if (userAgent != null) addOption("--add-header", "User-Agent:$userAgent")
