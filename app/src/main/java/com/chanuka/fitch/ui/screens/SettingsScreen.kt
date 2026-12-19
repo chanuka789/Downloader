@@ -97,6 +97,17 @@ fun SettingsScreen() {
             }
         }
 
+        item { SectionHeader("Speed", Modifier.widthIn(max = 640.dp)) }
+        item {
+            ListCard(Modifier.widthIn(max = 640.dp)) {
+                ListRow(
+                    "Turbo downloads", subtitle = "16 connections per file with aria2c. Turn off if a site has problems.",
+                    leading = { IconTile(Lucide.Zap) },
+                    trailing = { FitchToggle(s.turbo, { v -> repo.prefs.update { it.copy(turbo = v) } }) },
+                )
+            }
+        }
+
         item { SectionHeader("Security", Modifier.widthIn(max = 640.dp)) }
         item {
             ListCard(Modifier.widthIn(max = 640.dp)) {

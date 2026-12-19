@@ -250,7 +250,15 @@ Fitch does **not** ask for contacts, location, camera, microphone, SMS or "read 
 
 ## 10. App size
 
-yt-dlp, Python and ffmpeg are built in. Measured on the 1.0.0 build: **80 MB** for `arm64-v8a` (almost every phone from the last 8 years) and **74 MB** for `armeabi-v7a` (older 32-bit phones). There is no universal APK.
+yt-dlp, Python and ffmpeg are built in. Measured on the 1.1.0 build (with aria2c added and R8 code optimisation on): **64 MB** for `arm64-v8a` (almost every phone from the last 8 years) and **57 MB** for `armeabi-v7a` (older 32-bit phones). There is no universal APK.
+
+### Speed (1.1.0)
+
+- **Turbo downloads** (on by default, switch in Settings): aria2c downloads each file over 16 connections.
+- Without Turbo: YouTube files are split into parts and 8 parts download at once.
+- The download reuses what the popup already read (`--load-info-json`), so the site is read only once.
+- yt-dlp keeps YouTube's player files in a cache, so later YouTube links start faster.
+- R8 code optimisation makes the app's screens smoother.
 
 ## 11. Testing
 

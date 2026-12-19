@@ -22,7 +22,9 @@ sealed interface EngineState {
 }
 
 /** yt-dlp (with its own Python) and ffmpeg, both inside the app. Start-up is from Seal's App.kt. */
-class Engines(private val context: Context) {
+class Engines(private val context: Context, private val turbo: () -> Boolean = { true }) {
+    /** yt-dlp keeps YouTube's player files and solved checks here, so later links start faster. */
+    private val cacheDir: String get() = File(context.filesDir, "yt-dlp-cache").apply { mkdirs() }.absolutePath
     private val _state = MutableStateFlow<EngineState>(EngineState.Starting)
     val state: StateFlow<EngineState> = _state
     private val startLock = Mutex()
@@ -36,6 +38,7 @@ class Engines(private val context: Context) {
             try {
                 YoutubeDL.getInstance().init(context)
                 FFmpeg.getInstance().init(context)
+                runCatching { com.yausername.aria2c.Aria2c.getInstance().init(context) }
                 started = true
                 _state.value = EngineState.Ready(runCatching { YoutubeDL.getInstance().version(context) }.getOrNull())
             } catch (e: Exception) {
@@ -64,14 +67,15 @@ class Engines(private val context: Context) {
         ensureStarted()
         val req = YoutubeDLRequest(url).apply {
             addOption("-J")
+            addOption("--cache-dir", cacheDir)
             addOption("--no-playlist")
             // Photo posts have no video: still list them, so their pictures can be saved.
             if (social) addOption("--ignore-no-formats-error")
             addOption("--socket-timeout", "20")
             if (cookieFile != null) addOption("--cookies", cookieFile.absolutePath)
             if (userAgent != null) addOption("--add-header", "User-Agent:$userAgent")
-            // Split YouTube files into parts, so they can be downloaded in parallel.
-            if (site == Site.YOUTUBE) addOption("--extractor-args", "youtube:formats=dashy")
+            // Without Turbo, split YouTube files into parts so yt-dlp can fetch 8 at once. (aria2c needs whole files.)
+            if (site == Site.YOUTUBE && !turbo()) addOption("--extractor-args", "youtube:formats=dashy")
         }
         val res = try {
             YoutubeDL.getInstance().execute(req, processId, null)
@@ -109,8 +113,8 @@ class Engines(private val context: Context) {
         // A saved reading is used while it's fresh (under two hours old); otherwise the site is read again.
         val info = r.infoJson?.let { File(it) }?.takeIf { it.isFile && System.currentTimeMillis() - it.lastModified() < 2 * 3600_000L }
         val req = if (info != null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(r.url)
-        if (info == null && r.site == Site.YOUTUBE) req.addOption("--extractor-args", "youtube:formats=dashy")
-        Formats.options(r, outDir.absolutePath, cookieFile?.absolutePath, userAgent, info?.absolutePath).forEach { (k, v) -> if (v == null) req.addOption(k) else req.addOption(k, v) }
+        if (info == null && r.site == Site.YOUTUBE && !r.turbo) req.addOption("--extractor-args", "youtube:formats=dashy")
+        Formats.options(r, outDir.absolutePath, cookieFile?.absolutePath, userAgent, info?.absolutePath, cacheDir).forEach { (k, v) -> if (v == null) req.addOption(k) else req.addOption(k, v) }
         try {
             val scope = this
             YoutubeDL.getInstance().execute(req, processId) { progress, eta, line ->

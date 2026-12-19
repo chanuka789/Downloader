@@ -61,6 +61,7 @@ data class DownloadRequest(
     val author: String? = null,
     val useSignIn: Boolean = false,
     val infoJson: String? = null,
+    val turbo: Boolean = true,
 )
 
 /** Why a link couldn't be read, in words for the popup. */

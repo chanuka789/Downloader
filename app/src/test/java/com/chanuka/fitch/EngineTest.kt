@@ -140,3 +140,19 @@ class SpeedOptionsTest {
         assertFalse(Formats.options(r, "/out", null, null).toMap().containsKey("--load-info-json"))
     }
 }
+
+class TurboTest {
+    @Test fun turboUsesAria2c() {
+        val r = DownloadRequest(url = "u", site = Site.YOUTUBE, title = "t", engine = "YTDLP", turbo = true)
+        val o = Formats.options(r, "/out", null, null, cacheDir = "/c").toMap()
+        assertEquals("libaria2c.so", o["--downloader"])
+        assertEquals("/c", o["--cache-dir"])
+        assertFalse(Formats.options(r.copy(turbo = false), "/out", null, null).toMap().containsKey("--downloader"))
+    }
+
+    @Test fun aria2cProgressLine() {
+        val (total, speed) = Formats.parseProgressLine("[#2089b0 400.0KiB/33.2MiB(1%) CN:16 DL:4.1MiB ETA:9s]")
+        assertEquals((33.2 * 1024 * 1024).toLong(), total)
+        assertEquals("4.1 MB/s", speed)
+    }
+}

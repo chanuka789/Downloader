@@ -5,8 +5,11 @@ package com.chanuka.fitch.engine
  * Kept apart from Android so it can be tested.
  */
 object Formats {
-    fun options(r: DownloadRequest, outDir: String, cookieFile: String?, userAgent: String?, infoJson: String? = null): List<Pair<String, String?>> {
+    fun options(r: DownloadRequest, outDir: String, cookieFile: String?, userAgent: String?, infoJson: String? = null, cacheDir: String? = null): List<Pair<String, String?>> {
         val o = mutableListOf<Pair<String, String?>>()
+        if (cacheDir != null) o += "--cache-dir" to cacheDir
+        // Turbo: aria2c opens 16 connections per file (yt-dlp falls back to its own downloader where aria2c can't help).
+        if (r.turbo) o += "--downloader" to "libaria2c.so"
         // Reuse what the popup already read: no second, slow visit to the site.
         if (infoJson != null) o += "--load-info-json" to infoJson
         // Download up to 8 parts at the same time.
@@ -54,6 +57,10 @@ object Formats {
             (n * mult).toLong()
         }
         val speed = Regex("""at\s+([\d.]+)\s*([KMG])i?B/s""").find(line)?.let { "${it.groupValues[1]} ${it.groupValues[2]}B/s" }
-        return total to speed
+        if (total != null || speed != null) return total to speed
+        // aria2c: "[#2089b0 400.0KiB/33.2MiB(1%) CN:16 DL:4.1MiB ETA:9s]"
+        val a = Regex("""\[#\w+\s+[\d.]+[KMG]?i?B/([\d.]+)([KMG])i?B\(\d+%\).*?DL:([\d.]+)([KMG])i?B""").find(line) ?: return null to null
+        val mult = when (a.groupValues[2]) { "K" -> 1024.0; "M" -> 1024.0 * 1024; "G" -> 1024.0 * 1024 * 1024; else -> 1.0 }
+        return (a.groupValues[1].toDouble() * mult).toLong() to "${a.groupValues[3]} ${a.groupValues[4]}B/s"
     }
 }

@@ -51,9 +51,10 @@ android {
 
     buildTypes {
         release {
-            // Shrinking stays off: yt-dlp's Android library loads parts of itself by name.
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // R8 makes Compose screens faster. The libraries that load parts of themselves by name are kept whole (proguard-rules.pro).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (releaseKeystore != null) signingConfig = signingConfigs.getByName("release")
         }
     }
@@ -116,6 +117,7 @@ dependencies {
     implementation(libs.biometric)
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
+    implementation(libs.youtubedl.aria2c)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

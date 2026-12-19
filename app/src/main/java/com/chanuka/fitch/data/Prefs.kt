@@ -26,6 +26,8 @@ data class Settings(
     /** Sites where the popup skips its options and starts at once with the saved choice. */
     val remember: Map<String, Choice> = emptyMap(),
     val bulkWarningSeen: Boolean = false,
+    /** aria2c with 16 connections per file: much faster on most connections. */
+    val turbo: Boolean = true,
 ) {
     fun remembered(site: Site): Choice? = remember[site.name]
 }
