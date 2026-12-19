@@ -1,7 +1,7 @@
 # Fitch — Android downloader app plan
 
 Plan date: 19 Dec 2026
-Status: plan agreed, design ready, not started. Built milestone by milestone (see section 12).
+Status: **version 1.0.0 built** (19 Dec 2026). All milestones are in the code; it still needs testing on a real phone (see section 15).
 
 Fitch is a personal Android app, written in Kotlin, that downloads videos, audio, photos and stories from links. Everything runs on the phone. There is **no server**, no hosting and no monthly cost. It is for one person only (the owner) and is installed from GitHub Releases, not Google Play.
 
@@ -31,12 +31,12 @@ The design is the same as **Tally** (the gmail-budget-tracker app): the same col
 | Background work | WorkManager + a foreground service while downloading |
 | General download engine | **yt-dlp** through `youtubedl-android` (bundled Python) |
 | Video and audio joining | **ffmpeg** (youtubedl-android `ffmpeg` module) |
-| Photos and stories engine | **gallery-dl**, run on the same bundled Python (to be tested in milestone 2). Fallback: Fitch's own Kotlin Instagram and Facebook readers |
+| Photos and stories engine | **Fitch's own Kotlin readers** for Instagram and Facebook (the planned fallback). gallery-dl was not used: it needs extra Python libraries that the bundled Python doesn't have |
 | Network | OkHttp, HTTPS only |
 | Images | Coil |
 | Secure storage | Android Keystore (AES-256-GCM), the same `SecretBox` as Tally |
 | App lock | AndroidX Biometric, the same lock screen as Tally |
-| Minimum Android | Android 8.0 (API 26), like Tally |
+| Minimum Android | Android 10 (API 29), so files are saved with no storage permission |
 
 ### Why two engines?
 
@@ -58,8 +58,8 @@ So Fitch picks the engine by link:
 
 ```
 Link → Link checker
-        ├── instagram.com / facebook.com photos, stories, highlights → gallery-dl (or Fitch reader)
-        ├── facebook.com/stories → Fitch Facebook story reader (experimental)
+        ├── instagram.com posts, reels, stories, highlights (signed in) → Fitch Instagram reader
+        ├── facebook.com photos, albums, stories → Fitch Facebook reader (best effort)
         └── everything else (YouTube, reels, TikTok, …) → yt-dlp
                          ↓
                     ffmpeg (join / convert)
@@ -67,7 +67,7 @@ Link → Link checker
                 Download/Fitch/ + notification + history
 ```
 
-Both yt-dlp and gallery-dl can be **updated inside the app**, without a new APK. This matters because Instagram, Facebook and YouTube change often.
+yt-dlp can be **updated inside the app**, without a new APK. This matters because Instagram, Facebook and YouTube change often.
 
 ## 3. Share popup (the main way to use Fitch)
 
@@ -82,7 +82,7 @@ You don't open Fitch first. In YouTube, Instagram, Facebook or any app, tap **Sh
 - It takes the first `https://` link from the shared text. Apps often add other words around the link, so Fitch finds it.
 - `excludeFromRecents="true"` and its own task, so the popup doesn't stay in the recent-apps list.
 - If the app lock is on and Fitch was locked, the popup asks for your fingerprint first.
-- It opens in under 1 second with a short "Reading link…" shimmer, while yt-dlp or gallery-dl reads the link in the background.
+- It opens in under 1 second with a short "Reading link…" shimmer, while yt-dlp or a Fitch reader reads the link in the background.
 
 ### 3.2 What the popup shows
 
@@ -162,7 +162,7 @@ Fitch keeps Seal's GPL-3.0 `LICENSE` file and this credit line in the README and
 3. You type your username, password and two-factor code **on Instagram's own page**. Fitch does not read or save your password.
 4. After sign-in, Fitch keeps only the **session cookies** (for Instagram: `sessionid`, `csrftoken`, `ds_user_id`; for Facebook: `c_user`, `xs`). They are encrypted with the Android Keystore right away.
 5. The in-app browser data is then cleared. The cookies exist only in Fitch's encrypted store.
-6. When a download needs them, Fitch decrypts the cookies in memory, writes a temporary cookie file inside the app's private folder for yt-dlp or gallery-dl, and deletes it as soon as the job ends.
+6. When a download needs them, Fitch decrypts the cookies in memory, writes a temporary cookie file inside the app's private folder for yt-dlp, and deletes it as soon as the job ends.
 
 ### What you can download
 
@@ -210,7 +210,7 @@ Goal: **nobody outside your phone can get into Fitch, your downloads or your Ins
 | **No secrets in logs** | Cookies and tokens are never written to logs. Release builds remove debug logs. |
 | **Temporary cookie files** | Created only inside the app's private folder during a job, then deleted. |
 | **Sign out = wipe** | Sign out deletes the cookies, the in-app browser data and the temporary files. "Delete all data" in Settings removes everything. |
-| **Engine updates checked** | yt-dlp and gallery-dl updates come only from their official GitHub releases over HTTPS. The SHA-256 checksum is checked when the project publishes one. |
+| **Engine updates from the source** | yt-dlp updates come only from yt-dlp's official GitHub releases over HTTPS, through youtubedl-android's updater. |
 | **Signed with your key** | Only APKs signed with your release key can update Fitch. The key is kept in GitHub Secrets, never in the repo. |
 | **No secrets in the repo** | Like Tally: no keys, passwords or cookies are committed. |
 
@@ -219,7 +219,7 @@ Goal: **nobody outside your phone can get into Fitch, your downloads or your Ins
 - Someone who has your **unlocked phone and your fingerprint or PIN** can use Fitch, just like your other apps.
 - A phone that is **rooted or infected** with malware can be read by that malware. Keep Android updated and install apps only from trusted places.
 - **Instagram or Facebook** may log you out or ask for a security check. That is their system, not an attack on Fitch.
-- yt-dlp and gallery-dl are open-source projects. Fitch trusts their official releases.
+- yt-dlp is an open-source project. Fitch trusts its official releases.
 
 ### 7.4 Security checks before each release
 
@@ -250,7 +250,7 @@ Fitch does **not** ask for contacts, location, camera, microphone, SMS or "read 
 
 ## 10. App size
 
-yt-dlp, Python and ffmpeg are built in, so the APK is bigger than Tally. We'll build **one APK per processor type** (ABI splits). Your phone only needs the `arm64-v8a` APK. Expected size: roughly 30–70 MB. This needs verification in milestone 2.
+yt-dlp, Python and ffmpeg are built in. Measured on the 1.0.0 build: **80 MB** for `arm64-v8a` (almost every phone from the last 8 years) and **74 MB** for `armeabi-v7a` (older 32-bit phones). There is no universal APK.
 
 ## 11. Testing
 
@@ -259,6 +259,8 @@ yt-dlp, Python and ffmpeg are built in, so the APK is bigger than Tally. We'll b
 - **Real tests on your phone:** a checklist per milestone (public reel, private post, story, carousel, Facebook video, YouTube 1080p, audio only).
 
 ## 12. Milestones
+
+All nine milestones are in version 1.0.0. Milestone 8 (Facebook stories) is best effort.
 
 | # | Milestone | Result you can try |
 | --- | --- | --- |
@@ -281,3 +283,25 @@ yt-dlp, Python and ffmpeg are built in, so the APK is bigger than Tally. We'll b
 ## 14. Legal note
 
 Fitch is for personal use. Downloading from YouTube, Instagram and Facebook can go against their terms of use. Only download content you have the right to keep, and don't re-upload other people's content. Fitch's code is GPL-3.0, because it uses parts of Seal and youtubedl-android. The repo can stay private while the app is only for you.
+
+## 15. What was built in 1.0.0, and what still needs checking
+
+**Built and checked while building:**
+- The app compiles, and the signed release APKs build and pass `apksigner verify`.
+- 19 unit tests pass: link reading, yt-dlp output, format options, Instagram and Facebook page reading, cookie files, file names.
+- Security check of the built APK: only the app icon and the Share target are open to other apps (WorkManager's job service is open only to the Android system). Backups are off, plain HTTP is off, user-installed certificates are not trusted, and nothing is logged.
+
+**Not checked yet (needs your phone):**
+- No Android phone or emulator was available while building, so the app has not run on a real device yet.
+- The Instagram and Facebook readers use the same web addresses that instagram.com and facebook.com use in a browser. They were tested only against sample data. They need a real signed-in test and may need fixes.
+- Facebook stories are the least certain part.
+
+**Test checklist for 1.0.0:**
+1. YouTube video → Share → Fitch → 1080p MP4 → file in Download/Fitch/YouTube.
+2. Same video → Audio → MP3 320k → file in Music/Fitch.
+3. Public Instagram reel, before signing in.
+4. Sign in to Instagram → a private post you follow → photo carousel → pick 2 items.
+5. An Instagram story and a highlight.
+6. Facebook video or reel, a Facebook photo, then a Facebook story.
+7. Cancel a running download, then Retry it.
+8. App lock: leave Fitch for more than a minute and come back.

@@ -1,0 +1,110 @@
+package com.chanuka.fitch
+
+import com.chanuka.fitch.data.CookieFile
+import com.chanuka.fitch.engine.DownloadRequest
+import com.chanuka.fitch.engine.EngineKind
+import com.chanuka.fitch.engine.Formats
+import com.chanuka.fitch.engine.ReadProblem
+import com.chanuka.fitch.engine.Site
+import com.chanuka.fitch.engine.YtDlpJson
+import com.chanuka.fitch.engine.audioSize
+import com.chanuka.fitch.engine.sizeText
+import com.chanuka.fitch.storage.FileNames
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EngineTest {
+    private val ytJson = """
+        WARNING: something harmless
+        {"id":"abc","title":"Sunset timelapse","uploader":"Lanka Drone Club","duration":252,"thumbnail":"https://i.ytimg.com/vi/abc/hq.jpg",
+         "formats":[
+          {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","filesize":4000000,"tbr":129},
+          {"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus","filesize":3500000},
+          {"format_id":"137","ext":"mp4","vcodec":"avc1.640028","acodec":"none","height":1080,"width":1920,"filesize":144000000,"tbr":4500},
+          {"format_id":"248","ext":"webm","vcodec":"vp9","acodec":"none","height":1080,"width":1920,"filesize":100000000,"tbr":3000},
+          {"format_id":"136","ext":"mp4","vcodec":"avc1.4d401f","acodec":"none","height":720,"filesize_approx":78000000,"tbr":2400},
+          {"format_id":"18","ext":"mp4","vcodec":"avc1.42001E","acodec":"mp4a.40.2","height":360,"tbr":600},
+          {"format_id":"sb0","ext":"mhtml","vcodec":"none","acodec":"none","height":90}
+         ]}
+    """.trimIndent()
+
+    @Test fun readsYtDlpJson() {
+        val p = YtDlpJson.parse(ytJson, "https://youtu.be/abc", Site.YOUTUBE)
+        assertEquals("Sunset timelapse", p.title)
+        assertEquals("Lanka Drone Club", p.author)
+        assertEquals(EngineKind.YTDLP, p.engine)
+        assertEquals(listOf(1080, 720, 360), p.videoOptions.map { it.height })
+        // 1080p: best video (by bitrate) plus the biggest audio.
+        assertEquals(148_000_000L, p.videoOptions[0].sizeBytes)
+        assertEquals("H.264", p.videoOptions[0].detail)
+        // 360p already has audio: its size is from bitrate x length.
+        assertEquals((600 * 1000 / 8.0 * 252).toLong(), p.videoOptions[2].sizeBytes)
+        assertTrue(p.hasAudio)
+        assertEquals("4:12", p.kindLine)
+    }
+
+    @Test fun audioOnlySite() {
+        val j = """{"id":"s","title":"Song","duration":60,"formats":[{"format_id":"mp3","vcodec":"none","acodec":"mp3","tbr":128}]}"""
+        val p = YtDlpJson.parse(j, "u", Site.OTHER)
+        assertTrue(p.videoOptions.isEmpty())
+        assertTrue(p.hasAudio)
+    }
+
+    @Test(expected = ReadProblem.NothingFound::class) fun noJsonIsNothingFound() {
+        YtDlpJson.parse("ERROR: nope", "u", Site.OTHER)
+    }
+
+    @Test fun videoOptions() {
+        val r = DownloadRequest(url = "u", site = Site.YOUTUBE, title = "t", engine = "YTDLP", height = 720, container = "MP4")
+        val o = Formats.options(r, "/out", "/c.txt", "UA").toMap()
+        assertEquals("bv*[height<=720]+ba/b[height<=720]/bv*+ba/b", o["-f"])
+        assertEquals("res:720,vcodec:h264,acodec:m4a", o["-S"])
+        assertEquals("mp4", o["--merge-output-format"])
+        assertEquals("/c.txt", o["--cookies"])
+        assertEquals("User-Agent:UA", o["--add-header"])
+        assertFalse(o.containsKey("-x"))
+    }
+
+    @Test fun audioOptions() {
+        val r = DownloadRequest(url = "u", site = Site.YOUTUBE, title = "t", engine = "YTDLP", mode = "AUDIO", audioFormat = "OPUS", bitrate = 256)
+        val o = Formats.options(r, "/out", null, null).toMap()
+        assertTrue(o.containsKey("-x"))
+        assertEquals("opus", o["--audio-format"])
+        assertEquals("256K", o["--audio-quality"])
+        assertFalse(o.containsKey("--cookies"))
+        assertFalse(o.containsKey("--embed-thumbnail"))
+    }
+
+    @Test fun progressLine() {
+        val (total, speed) = Formats.parseProgressLine("[download]  45.3% of ~ 148.21MiB at  4.10MiB/s ETA 00:14")
+        assertEquals((148.21 * 1024 * 1024).toLong(), total)
+        assertEquals("4.10 MB/s", speed)
+    }
+
+    @Test fun sizes() {
+        assertEquals("148 MB", sizeText(148_000_000))
+        assertEquals("1.2 GB", sizeText(1_200_000_000))
+        assertEquals("9.8 MB", sizeText(9_800_000))
+        assertEquals("size unknown", sizeText(null))
+        assertEquals(10_080_000L, audioSize(320, 252.0))
+    }
+
+    @Test fun cookieFileOnlyForItsSite() {
+        val text = CookieFile.netscape(Site.INSTAGRAM, "sessionid=abc; csrftoken=x y; bad\tname=1", now = 0)
+        val lines = text.lines().filter { it.isNotBlank() && !it.startsWith("#") }
+        assertEquals(2, lines.size)
+        assertEquals(".instagram.com\tTRUE\t/\tTRUE\t31536000\tsessionid\tabc", lines[0])
+        assertEquals("", CookieFile.netscape(Site.YOUTUBE, "a=b"))
+    }
+
+    @Test fun safeFileNames() {
+        assertEquals("a b c", FileNames.safe("a/b:c"))
+        assertEquals("Fitch download", FileNames.safe("///"))
+        assertTrue(FileNames.safe("x".repeat(300)).length <= 90)
+        assertEquals("jpg", FileNames.extFromUrl("https://scontent.cdninstagram.com/v/t51/123_n.jpg?stp=dst", false))
+        assertEquals("mp4", FileNames.extFromUrl("https://video.xx.fbcdn.net/o1/v/t2/f2/m69/abc?efg=1", true))
+        assertEquals("audio/mpeg", FileNames.mime("mp3"))
+    }
+}

@@ -1,0 +1,69 @@
+package com.chanuka.fitch.engine
+
+import com.chanuka.fitch.data.Sessions
+import com.chanuka.fitch.engine.social.Facebook
+import com.chanuka.fitch.engine.social.Instagram
+import com.chanuka.fitch.engine.social.SocialHttp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Picks the right reader for a link: Fitch's Instagram/Facebook readers, or yt-dlp for everything else. */
+class Resolver(private val engines: Engines, private val sessions: Sessions, private val defaultUserAgent: String) {
+
+    suspend fun read(link: LinkInfo, processId: String): Preview = withContext(Dispatchers.IO) {
+        when (link.site) {
+            Site.INSTAGRAM -> instagram(link, processId)
+            Site.FACEBOOK -> facebook(link, processId)
+            else -> engines.info(link.url, link.site, null, null, processId)
+        }
+    }
+
+    private suspend fun instagram(link: LinkInfo, processId: String): Preview {
+        val session = sessions.get(Site.INSTAGRAM)
+        val ig = link.ig
+        if (session != null && ig != null) {
+            val reader = Instagram(SocialHttp(Site.INSTAGRAM, session.cookies, session.userAgent))
+            return try {
+                reader.read(ig, link.url)
+            } catch (e: ReadProblem.SignInNeeded) {
+                throw e
+            } catch (e: ReadProblem) {
+                // Fall back to yt-dlp for reels and video posts.
+                if (ig is IgLink.Post) ytdlp(link, processId) else throw e
+            }
+        }
+        return when (ig) {
+            is IgLink.Story, is IgLink.Highlight -> throw ReadProblem.SignInNeeded(Site.INSTAGRAM, "Instagram only shows stories to signed-in people. Sign in to Instagram in Fitch, then share it again.")
+            is IgLink.Profile -> throw ReadProblem.SignInNeeded(Site.INSTAGRAM, "Sign in to Instagram in Fitch to download profile photos.")
+            else -> ytdlp(link, processId)
+        }
+    }
+
+    private suspend fun facebook(link: LinkInfo, processId: String): Preview {
+        val session = sessions.get(Site.FACEBOOK)
+        val http = SocialHttp(Site.FACEBOOK, session?.cookies, session?.userAgent ?: defaultUserAgent)
+        return when (link.fb) {
+            FbKind.VIDEO -> ytdlp(link, processId)
+            FbKind.PHOTO, FbKind.ALBUM, FbKind.STORY -> {
+                if (session == null && link.fb == FbKind.STORY) throw ReadProblem.SignInNeeded(Site.FACEBOOK, "Facebook only shows stories to signed-in people. Sign in to Facebook in Fitch, then share it again.")
+                try { Facebook(http).read(link.fb, link.url) } catch (e: ReadProblem.NothingFound) {
+                    if (session == null) throw ReadProblem.SignInNeeded(Site.FACEBOOK, "Sign in to Facebook in Fitch to download this.") else throw e
+                }
+            }
+            else -> try { ytdlp(link, processId) } catch (e: ReadProblem) {
+                // A post may hold photos instead of a video.
+                try { Facebook(http).read(FbKind.POST, link.url) } catch (_: ReadProblem) { throw e }
+            }
+        }
+    }
+
+    private suspend fun ytdlp(link: LinkInfo, processId: String): Preview {
+        val session = sessions.get(link.site)
+        val cookies = session?.let { sessions.cookieFile(link.site, processId) }
+        return try {
+            engines.info(link.url, link.site, cookies, session?.userAgent, processId).copy(usedSignIn = session != null)
+        } finally {
+            cookies?.delete()
+        }
+    }
+}

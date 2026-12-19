@@ -1,0 +1,389 @@
+package com.chanuka.fitch.ui.sheet
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.chanuka.fitch.Repo
+import com.chanuka.fitch.data.DownloadJob
+import com.chanuka.fitch.data.SavedFile
+import com.chanuka.fitch.data.Status
+import com.chanuka.fitch.engine.EngineKind
+import com.chanuka.fitch.engine.MediaItem
+import com.chanuka.fitch.engine.Mode
+import com.chanuka.fitch.engine.Preview
+import com.chanuka.fitch.engine.YtDlpJson
+import com.chanuka.fitch.engine.audioSize
+import com.chanuka.fitch.engine.sizeText
+import com.chanuka.fitch.ui.components.CircleButton
+import com.chanuka.fitch.ui.components.Fitch
+import com.chanuka.fitch.ui.components.FitchToggle
+import com.chanuka.fitch.ui.components.FormatPill
+import com.chanuka.fitch.ui.components.InfoRow
+import com.chanuka.fitch.ui.components.LinkText
+import com.chanuka.fitch.ui.components.OptionChip
+import com.chanuka.fitch.ui.components.Pill
+import com.chanuka.fitch.ui.components.PrimaryButton
+import com.chanuka.fitch.ui.components.ProgressBar
+import com.chanuka.fitch.ui.components.SecondaryButton
+import com.chanuka.fitch.ui.components.Segmented
+import com.chanuka.fitch.ui.components.ThinDivider
+import com.chanuka.fitch.ui.components.pressable
+import com.chanuka.fitch.ui.theme.LocalTallyColors
+import com.chanuka.fitch.ui.theme.Lucide
+import com.chanuka.fitch.ui.theme.MoreIcons
+import com.chanuka.fitch.work.Jobs
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.builtins.ListSerializer
+
+/**
+ * The popup's content, used both over other apps (Share → Fitch) and inside Fitch (Check link).
+ * [onHide] closes the popup while the download carries on in the notification.
+ */
+@Composable
+fun DownloadSheet(
+    model: SheetModel,
+    onClose: () -> Unit,
+    onSignIn: (com.chanuka.fitch.engine.Site) -> Unit,
+    autoCloseWhenDone: Boolean,
+) {
+    val c = LocalTallyColors.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 10.dp, bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 5.dp).clip(Fitch.ChipShape).background(c.soft.copy(alpha = 0.4f)))
+        AnimatedContent(model.phase, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, contentKey = { it::class }, label = "phase") { phase ->
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                when (phase) {
+                    Phase.Reading -> Reading(model, onClose)
+                    is Phase.Problem -> Problem(phase, onClose, onSignIn, model::retry)
+                    is Phase.Ready -> Ready(model, phase.preview, onClose)
+                    is Phase.Downloading -> Downloading(phase, onClose, autoCloseWhenDone)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(title: String, siteLabel: String, author: String?, thumb: String?, badge: String?, private: Boolean, onClose: () -> Unit) {
+    val c = LocalTallyColors.current
+    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+        Box(Modifier.size(116.dp, 66.dp).clip(Fitch.TileShape).background(c.iconTint), contentAlignment = Alignment.Center) {
+            if (thumb != null) AsyncImage(thumb, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            else Icon(MoreIcons.Link, null, tint = c.iconInk, modifier = Modifier.size(24.dp))
+            if (badge != null) Text(
+                badge, style = MaterialTheme.typography.labelSmall, color = Color.White,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp), color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Pill(siteLabel)
+                if (author != null) Text(author, style = MaterialTheme.typography.bodySmall, color = c.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (private) Icon(Lucide.Lock, "Private account", tint = c.soft, modifier = Modifier.size(13.dp))
+            }
+        }
+        CircleButton(Lucide.X, "Close", onClose, size = 36.dp, tint = c.soft)
+    }
+}
+
+@Composable
+private fun ColumnScope.Reading(model: SheetModel, onClose: () -> Unit) {
+    val c = LocalTallyColors.current
+    val t = rememberInfiniteTransition(label = "shimmer").animateFloat(0.35f, 0.8f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "a")
+    Row(horizontalArrangement = Arrangement.spacedBy(13.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(116.dp, 66.dp).graphicsLayer { alpha = t.value }.clip(Fitch.TileShape).background(c.track))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxWidth(0.9f).height(14.dp).graphicsLayer { alpha = t.value }.clip(Fitch.ChipShape).background(c.track))
+            Box(Modifier.fillMaxWidth(0.55f).height(12.dp).graphicsLayer { alpha = t.value }.clip(Fitch.ChipShape).background(c.track))
+        }
+        CircleButton(Lucide.X, "Close", onClose, size = 36.dp, tint = c.soft)
+    }
+    Box(Modifier.fillMaxWidth().height(48.dp).graphicsLayer { alpha = t.value }.clip(RoundedCornerShape(16.dp)).background(c.track))
+    Text("Reading ${model.site.label} link…", style = MaterialTheme.typography.bodyMedium, color = c.soft, modifier = Modifier.align(Alignment.CenterHorizontally))
+}
+
+@Composable
+private fun Problem(p: Phase.Problem, onClose: () -> Unit, onSignIn: (com.chanuka.fitch.engine.Site) -> Unit, onRetry: () -> Unit) {
+    val c = LocalTallyColors.current
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(42.dp).background(c.warnBg, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(if (p.signInSite != null) Lucide.Lock else MoreIcons.Alert, null, tint = c.warnInk, modifier = Modifier.size(20.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(p.title, style = MaterialTheme.typography.titleMedium, color = c.ink)
+            Text(p.text, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp), color = c.soft)
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SecondaryButton("Close", onClose, Modifier.weight(1f))
+        if (p.signInSite != null) PrimaryButton("Sign in", { onSignIn(p.signInSite) }, Modifier.weight(1f))
+        else PrimaryButton("Try again", onRetry, Modifier.weight(1f), icon = Lucide.RotateCcw)
+    }
+}
+
+@Composable
+private fun ColumnScope.Ready(model: SheetModel, p: Preview, onClose: () -> Unit) {
+    val c = LocalTallyColors.current
+    val badge = p.durationSec?.let { YtDlpJson.formatDuration(it) }
+    Header(p.title, p.site.label, p.author, p.thumbnail, badge, p.privateAccount, onClose)
+    if (p.engine == EngineKind.DIRECT) ItemsPicker(model, p) else {
+        val hasVideo = p.videoOptions.isNotEmpty()
+        Segmented(
+            listOf("Video", "Audio", "Photo"),
+            selected = if (model.mode == Mode.AUDIO) 1 else 0,
+            onSelect = { model.mode = if (it == 1) Mode.AUDIO else Mode.VIDEO },
+            icons = listOf(MoreIcons.Video, MoreIcons.Music, Lucide.ImageIcon),
+            enabled = listOf(hasVideo, p.hasAudio, false),
+        )
+        if (model.mode == Mode.VIDEO) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Quality", style = MaterialTheme.typography.titleSmall, color = c.ink, modifier = Modifier.weight(1f))
+                    val best = p.videoOptions.firstOrNull { it.height <= 1080 }?.height
+                    if (best != null && best > 0) Text("Best for your phone: ${best}p", style = MaterialTheme.typography.bodySmall, color = c.soft)
+                }
+                Grid(p.videoOptions, columns = 3) { o ->
+                    OptionChip(if (o.height > 0) "${o.height}p" else "Best", sizeText(o.sizeBytes).replace("size unknown", "—"), model.height == o.height, { model.height = o.height }, Modifier.fillMaxWidth())
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Format", style = MaterialTheme.typography.titleSmall, color = c.ink)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("MP4", "WEBM", "MKV").forEach { f -> FormatPill(f, model.container == f) { model.container = f } }
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Audio quality", style = MaterialTheme.typography.titleSmall, color = c.ink)
+                Grid(listOf(320, 256, 128), columns = 3) { b ->
+                    OptionChip("${b}k", sizeText(audioSize(b, p.durationSec)).replace("size unknown", "—"), model.bitrate == b, { model.bitrate = b }, Modifier.fillMaxWidth())
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Format", style = MaterialTheme.typography.titleSmall, color = c.ink)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("MP3", "M4A", "OPUS").forEach { f -> FormatPill(f, model.audioFormat == f) { model.audioFormat = f } }
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth().clip(Fitch.ListShape).background(c.field).border(1.dp, c.cardEdge, Fitch.ListShape).padding(horizontal = 15.dp, vertical = 3.dp)) {
+            InfoRow("File size", sizeText(model.sizeNow))
+            ThinDivider()
+            InfoRow("Details", if (model.mode == Mode.AUDIO) "${model.audioFormat} · ${model.bitrate} kbps" else p.videoOptions.firstOrNull { it.height == model.height }?.detail ?: "Video")
+            ThinDivider()
+            InfoRow("Saves to", if (model.mode == Mode.AUDIO) "Music/Fitch" else "Download/Fitch/${p.site.folder}")
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Remember this choice for ${p.site.label}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.ink, modifier = Modifier.weight(1f))
+            FitchToggle(model.rememberChoice, { model.rememberChoice = it })
+        }
+        val size = model.sizeNow
+        PrimaryButton(if (size != null) "Download · ${sizeText(size)}" else "Download", { model.download() }, Modifier.fillMaxWidth(), icon = Lucide.Download)
+    }
+}
+
+@Composable
+private fun ColumnScope.ItemsPicker(model: SheetModel, p: Preview) {
+    val c = LocalTallyColors.current
+    val items = p.items
+    val story = p.kindLine.startsWith("Stor") || p.kindLine.startsWith("Highlight")
+    if (items.size > 1) Row(verticalAlignment = Alignment.CenterVertically) {
+        val sel = model.selected.mapNotNull { items.getOrNull(it) }
+        val ph = sel.count { !it.isVideo }
+        Text("${sel.size} of ${items.size} selected · $ph photo${if (ph == 1) "" else "s"}, ${sel.size - ph} video${if (sel.size - ph == 1) "" else "s"}",
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp), color = c.ink, modifier = Modifier.weight(1f))
+        val all = model.selected.size == items.size
+        LinkText(if (all) "Clear" else "Select all", { model.selected = if (all) emptySet() else items.indices.toSet() })
+    }
+    Grid(items.indices.toList(), columns = if (story) 4 else 3) { i ->
+        Tile(items[i], i in model.selected, story) { model.selected = if (i in model.selected) model.selected - i else model.selected + i }
+    }
+    Column(Modifier.fillMaxWidth().clip(Fitch.ListShape).background(c.field).border(1.dp, c.cardEdge, Fitch.ListShape).padding(horizontal = 15.dp, vertical = 3.dp)) {
+        InfoRow("Quality", "Original · photos JPG, videos MP4")
+        ThinDivider()
+        InfoRow("Saves to", "Download/Fitch/${p.site.folder}")
+    }
+    if (p.usedSignIn) Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.goodBg).padding(horizontal = 11.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(Lucide.ShieldCheck, null, tint = c.goodInk, modifier = Modifier.size(15.dp))
+        Text(
+            (if (p.privateAccount) "Private account — " else "") + "using your ${p.site.label} sign-in, kept encrypted",
+            style = MaterialTheme.typography.bodySmall, color = c.goodInk,
+        )
+    }
+    val n = model.selected.size
+    PrimaryButton(if (n == 0) "Select something to download" else "Download $n item${if (n == 1) "" else "s"}", { model.download() }, Modifier.fillMaxWidth(), enabled = n > 0, icon = Lucide.Download)
+}
+
+@Composable
+private fun Tile(item: MediaItem, on: Boolean, story: Boolean, onClick: () -> Unit) {
+    val c = LocalTallyColors.current
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(if (story) 9f / 16f else 4f / 5f).clip(shape).background(c.track)
+            .border(2.5.dp, if (on) c.ember else Color.Transparent, shape)
+            .graphicsLayer { alpha = if (on) 1f else 0.55f }
+            .pressable(onClick = onClick)
+            .semantics { contentDescription = (if (item.isVideo) "Video" else "Photo") + if (on) ", selected" else "" },
+    ) {
+        val img = item.thumb ?: item.url.takeIf { !item.isVideo }
+        if (img != null) AsyncImage(img, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else Icon(MoreIcons.Play, null, tint = c.soft, modifier = Modifier.align(Alignment.Center).size(24.dp))
+        if (item.isVideo) Row(
+            Modifier.align(Alignment.BottomStart).padding(6.dp).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(MoreIcons.Play, null, tint = Color.White, modifier = Modifier.size(9.dp))
+            item.durationSec?.let { Text(" " + YtDlpJson.formatDuration(it), style = MaterialTheme.typography.labelSmall, color = Color.White) }
+        }
+        if (story && item.takenAt != null) {
+            val hours = ((System.currentTimeMillis() / 1000 - item.takenAt) / 3600).coerceAtLeast(0)
+            Text(if (hours < 1) "now" else "${hours}h", style = MaterialTheme.typography.labelSmall, color = Color.White,
+                modifier = Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+        }
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
+                .background(if (on) c.ember else Color.Black.copy(alpha = 0.25f), CircleShape)
+                .border(2.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { if (on) Icon(Lucide.Check, null, tint = Color.White, modifier = Modifier.size(12.dp)) }
+    }
+}
+
+@Composable
+private fun <T> Grid(items: List<T>, columns: Int, cell: @Composable (T) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.chunked(columns).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { Box(Modifier.weight(1f)) { cell(it) } }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Downloading(phase: Phase.Downloading, onClose: () -> Unit, autoClose: Boolean) {
+    val c = LocalTallyColors.current
+    val context = LocalContext.current
+    val repo = remember { Repo.get(context) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val job by repo.db.downloads().watch(phase.jobId).collectAsState(initial = null)
+    val j = job ?: return
+    val files = remember(j.files) { runCatching { repo.json.decodeFromString(ListSerializer(SavedFile.serializer()), j.files) }.getOrDefault(emptyList()) }
+    when (j.state) {
+        Status.DONE -> {
+            LaunchedEffect(Unit) { if (autoClose) { delay(3000); onClose() } }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(42.dp).background(c.goodBg, CircleShape), contentAlignment = Alignment.Center) { Icon(Lucide.Check, null, tint = c.goodInk, modifier = Modifier.size(20.dp)) }
+                Column(Modifier.weight(1f)) {
+                    Text("Saved · ${sizeText(files.sumOf { it.size })}", style = MaterialTheme.typography.titleMedium, color = c.ink)
+                    Text(files.firstOrNull()?.folder ?: "", style = MaterialTheme.typography.bodySmall, color = c.soft)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("Share", { files.firstOrNull()?.let { shareFiles(context, files) } }, Modifier.weight(1f), soft = true)
+                PrimaryButton("Open", { files.firstOrNull()?.let { openFile(context, it) } }, Modifier.weight(1f))
+            }
+        }
+        Status.FAILED, Status.CANCELED -> {
+            Problem(
+                Phase.Problem(if (j.state == Status.CANCELED) "Canceled" else "Download failed", j.error ?: "The download was stopped."),
+                onClose, {}, onRetry = { scope.launch { repo.retry(j) } },
+            )
+        }
+        else -> {
+            Row(horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(64.dp, 38.dp).clip(RoundedCornerShape(10.dp)).background(c.iconTint)) {
+                    if (j.thumbnail != null) AsyncImage(j.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(j.title, style = MaterialTheme.typography.titleSmall, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(j.summary, style = MaterialTheme.typography.bodySmall, color = c.soft)
+                }
+            }
+            if (phase.autoStarted != null) Text("Started with your saved choice: ${phase.autoStarted}", style = MaterialTheme.typography.bodySmall, color = c.accent)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ProgressBar(j.progress)
+                Row {
+                    Text(progressLine(j), style = MaterialTheme.typography.bodySmall, color = c.soft, modifier = Modifier.weight(1f))
+                    if (j.etaSec > 0) Text("${j.etaSec} s left", style = MaterialTheme.typography.bodySmall, color = c.soft)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("Cancel", { Jobs.cancel(context, j.id) }, Modifier.weight(1f))
+                SecondaryButton("Hide", onClose, Modifier.weight(1f), soft = true)
+            }
+        }
+    }
+}
+
+fun progressLine(j: DownloadJob): String = when {
+    j.state == Status.QUEUED -> "Waiting for the download before it…"
+    j.itemCount > 1 -> "${(j.itemsDone + 1).coerceAtMost(j.itemCount)} of ${j.itemCount} · ${(j.progress * 100).toInt()}%"
+    j.bytesTotal > 0 -> "${sizeText((j.bytesTotal * j.progress).toLong())} of ${sizeText(j.bytesTotal)}" + (j.speed?.let { " · $it" } ?: "")
+    else -> "${(j.progress * 100).toInt()}%" + (j.speed?.let { " · $it" } ?: "")
+}
+
+fun openFile(context: Context, f: SavedFile) {
+    val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(f.uri), f.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(i) }
+}
+
+fun shareFiles(context: Context, files: List<SavedFile>) {
+    val uris = ArrayList(files.map { Uri.parse(it.uri) })
+    val i = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0]).setType(files[0].mime)
+    else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris).setType("*/*")
+    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { context.startActivity(Intent.createChooser(i, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
