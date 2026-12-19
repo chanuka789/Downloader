@@ -73,7 +73,7 @@ class Instagram(private val http: SocialHttp) {
     }
 
     private fun story(link: IgLink.Story, url: String): Preview {
-        val userId = userId(link.username)
+        val userId = userId(link.username, url)
         val reel = reels(userId) ?: throw ReadProblem.NothingFound("@${link.username} has no stories right now. Stories disappear after 24 hours.")
         val items = InstagramParse.reelItems(reel)
         if (items.isEmpty()) throw ReadProblem.NothingFound("@${link.username} has no stories right now.")
@@ -99,9 +99,12 @@ class Instagram(private val http: SocialHttp) {
     }
 
     private fun profilePhoto(username: String, url: String): Preview {
-        val user = profile(username)
-        val pic = user.str("profile_pic_url_hd") ?: user.str("profile_pic_url") ?: throw ReadProblem.NothingFound("No profile photo found.")
-        val item = MediaItem(url = pic, isVideo = false, thumb = pic, id = user.str("id"))
+        val id = userId(username, "https://www.instagram.com/$username/")
+        val user = http.getJson("https://www.instagram.com/api/v1/users/$id/info/", igHeaders()).obj("user")
+            ?: throw ReadProblem.NothingFound("No profile photo found.")
+        val pic = user.obj("hd_profile_pic_url_info")?.str("url") ?: user.str("profile_pic_url_hd") ?: user.str("profile_pic_url")
+            ?: throw ReadProblem.NothingFound("No profile photo found.")
+        val item = MediaItem(url = pic, isVideo = false, thumb = pic, id = id)
         return Preview(
             url = url, site = Site.INSTAGRAM, title = "Profile photo of @$username", author = "@$username", thumbnail = pic,
             durationSec = null, engine = EngineKind.DIRECT, items = listOf(item), kindLine = "Profile photo", usedSignIn = true,
@@ -109,12 +112,36 @@ class Instagram(private val http: SocialHttp) {
         )
     }
 
-    private fun profile(username: String): JsonObject {
-        val body = http.getJson("https://www.instagram.com/api/v1/users/web_profile_info/?username=$username", igHeaders())
-        return body.obj("data")?.obj("user") ?: throw ReadProblem.NothingFound("The account @$username was not found.")
+    /**
+     * The account's number, which Instagram's story address needs. Tried three ways, because Instagram
+     * often refuses one of them: the profile-info address, the page itself (as yt-dlp does), then search.
+     */
+    private fun userId(username: String, pageUrl: String): String {
+        val tries = mutableListOf<String>()
+        try {
+            http.getJson("https://www.instagram.com/api/v1/users/web_profile_info/?username=$username", igHeaders())
+                .obj("data")?.obj("user")?.str("id")?.let { return it }
+            tries += "1 profile info: no id"
+        } catch (e: ReadProblem) {
+            if (e is ReadProblem.Offline) throw e
+            tries += "1 profile info: " + (e.detail ?: e.message)
+        }
+        try {
+            val page = http.getText(pageUrl, mapOf("Accept" to "text/html,application/xhtml+xml", "Sec-Fetch-Mode" to "navigate", "Sec-Fetch-Dest" to "document"))
+            InstagramParse.userIdFromPage(page, username)?.let { return it }
+            tries += "2 page: no account number in ${page.length} characters"
+        } catch (e: ReadProblem) {
+            tries += "2 page: " + (e.detail ?: e.message)
+        }
+        try {
+            val body = http.getJson("https://www.instagram.com/web/search/topsearch/?context=blended&query=$username", igHeaders())
+            InstagramParse.userIdFromSearch(body, username)?.let { return it }
+            tries += "3 search: not in results"
+        } catch (e: ReadProblem) {
+            tries += "3 search: " + (e.detail ?: e.message)
+        }
+        throw ReadProblem.NothingFound("Fitch couldn't find the account @$username.", tries.joinToString("\n"))
     }
-
-    private fun userId(username: String): String = profile(username).str("id") ?: throw ReadProblem.NothingFound("The account @$username was not found.")
 
     private fun reels(reelId: String): JsonObject? {
         val body = http.getJson("https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$reelId", igHeaders())
@@ -176,6 +203,41 @@ object InstagramParse {
     }
 
     private fun bestOf(arr: JsonArray?): JsonObject? = arr?.mapNotNull { it as? JsonObject }?.maxByOrNull { (it.int("width") ?: 0) * (it.int("height") ?: 0) }
+
+    /** The account number in an Instagram page: the first "user" object (as yt-dlp reads it), or other known spots. */
+    fun userIdFromPage(page: String, username: String): String? {
+        val u = Regex.escape(username)
+        // Spots where the number sits right next to the username.
+        listOf(
+            Regex(""""pk"\s*:\s*"?(\d+)"?\s*,\s*"username"\s*:\s*"$u""""),
+            Regex(""""id"\s*:\s*"(\d+)"\s*,\s*"username"\s*:\s*"$u""""),
+            Regex(""""username"\s*:\s*"$u"\s*,\s*"(?:pk|id)"\s*:\s*"?(\d+)"""),
+            Regex(""""profilePage_(\d+)""""),
+            Regex(""""profile_id"\s*:\s*"(\d+)""""),
+        ).forEach { r -> r.find(page)?.let { return it.groupValues[1] } }
+        // yt-dlp's way: the first "user": {...} object in the page.
+        val start = page.indexOf("\"user\":{").takeIf { it >= 0 }?.let { it + 7 } ?: return null
+        val obj = jsonObjectAt(page, start) ?: return null
+        val o = runCatching { lenientJson.parseToJsonElement(obj) as? JsonObject }.getOrNull() ?: return null
+        return ((o["pk"] as? JsonPrimitive)?.contentOrNull ?: o.str("id"))?.takeIf { it.all(Char::isDigit) }
+    }
+
+    fun userIdFromSearch(body: JsonObject, username: String): String? =
+        (body["users"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.obj("user") }
+            ?.firstOrNull { it.str("username").equals(username, ignoreCase = true) }
+            ?.let { (it["pk"] as? JsonPrimitive)?.contentOrNull ?: it.str("pk_id") ?: it.str("id") }
+
+    /** The text of the JSON object that starts at [start] (a "{"), found by matching braces outside strings. */
+    private fun jsonObjectAt(text: String, start: Int): String? {
+        if (text.getOrNull(start) != '{') return null
+        var depth = 0; var inString = false; var escape = false
+        for (i in start until minOf(text.length, start + 200_000)) {
+            val ch = text[i]
+            if (inString) { if (escape) escape = false else if (ch == '\\') escape = true else if (ch == '"') inString = false; continue }
+            when (ch) { '"' -> inString = true; '{' -> depth++; '}' -> { depth--; if (depth == 0) return text.substring(start, i + 1) } }
+        }
+        return null
+    }
 
     fun findReel(body: JsonObject, reelId: String): JsonObject? {
         body.obj("reels")?.let { reels -> (reels[reelId] as? JsonObject ?: reels.values.firstOrNull() as? JsonObject)?.let { return it } }

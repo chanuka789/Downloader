@@ -112,3 +112,27 @@ class YtDlpPhotosTest {
         assertEquals(com.chanuka.fitch.engine.EngineKind.YTDLP, p.engine)
     }
 }
+
+class StoryAccountTest {
+    @Test fun numberNextToUsername() {
+        val page = """<script>{"props":{"x":1},"pk":"5501234567","username":"waruniiiiii_","full_name":"W"}</script>"""
+        assertEquals("5501234567", InstagramParse.userIdFromPage(page, "waruniiiiii_"))
+    }
+
+    @Test fun firstUserObjectLikeYtDlp() {
+        val page = """<html>... "user":{"full_name":"A \"quoted\" name","pk":"778899","is_private":true} ...</html>"""
+        assertEquals("778899", InstagramParse.userIdFromPage(page, "someone"))
+    }
+
+    @Test fun profilePageMarker() {
+        assertEquals("42", InstagramParse.userIdFromPage("""..."profilePage_42"...""", "x"))
+        assertEquals(null, InstagramParse.userIdFromPage("<html>nothing</html>", "x"))
+    }
+
+    @Test fun searchResults() {
+        val body = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"users":[{"user":{"username":"other","pk":"1"}},{"user":{"username":"Waruniiiiii_","pk":"5501234567"}}]}""",
+        ) as kotlinx.serialization.json.JsonObject
+        assertEquals("5501234567", InstagramParse.userIdFromSearch(body, "waruniiiiii_"))
+    }
+}

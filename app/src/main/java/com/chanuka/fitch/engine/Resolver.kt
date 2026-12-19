@@ -26,8 +26,8 @@ class Resolver(private val engines: Engines, private val sessions: Sessions, pri
             return try {
                 reader.read(ig, link.url)
             } catch (e: ReadProblem) {
-                if (ig !is IgLink.Post || e is ReadProblem.Offline) throw e
-                // Last try for reels and video posts: yt-dlp with the same sign-in.
+                if (ig is IgLink.Profile || e is ReadProblem.Offline) throw e
+                // Last try: yt-dlp with the same sign-in (posts, reels, and video stories).
                 try {
                     ytdlp(link, processId)
                 } catch (y: ReadProblem) {
