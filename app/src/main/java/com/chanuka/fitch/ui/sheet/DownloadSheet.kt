@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -160,6 +161,16 @@ private fun Problem(p: Phase.Problem, onClose: () -> Unit, onSignIn: (com.chanuk
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(p.title, style = MaterialTheme.typography.titleMedium, color = c.ink)
             Text(p.text, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp), color = c.soft)
+            if (!p.detail.isNullOrBlank()) {
+                var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+                LinkText(if (open) "Hide details" else "Show details", { open = !open }, Modifier.padding(top = 2.dp))
+                if (open) androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(
+                        p.detail, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 11.sp),
+                        color = c.soft, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.track).padding(8.dp),
+                    )
+                }
+            }
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

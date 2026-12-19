@@ -61,9 +61,9 @@ data class DownloadRequest(
 )
 
 /** Why a link couldn't be read, in words for the popup. */
-sealed class ReadProblem(message: String) : Exception(message) {
-    class SignInNeeded(val site: Site, why: String) : ReadProblem(why)
-    class NothingFound(why: String) : ReadProblem(why)
-    class Offline : ReadProblem("No internet connection. Check your Wi-Fi or mobile data.")
-    class Failed(why: String) : ReadProblem(why)
+sealed class ReadProblem(message: String, val detail: String? = null) : Exception(message) {
+    class SignInNeeded(val site: Site, why: String, detail: String? = null) : ReadProblem(why, detail)
+    class NothingFound(why: String, detail: String? = null) : ReadProblem(why, detail)
+    class Offline(detail: String? = null) : ReadProblem("No internet connection. Check your Wi-Fi or mobile data.", detail)
+    class Failed(why: String, detail: String? = null) : ReadProblem(why, detail)
 }

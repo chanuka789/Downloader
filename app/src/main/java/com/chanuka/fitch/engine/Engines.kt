@@ -73,7 +73,7 @@ class Engines(private val context: Context) {
         } catch (e: YoutubeDL.CanceledException) {
             throw ReadProblem.Failed("Canceled.")
         } catch (e: YoutubeDLException) {
-            throw explain(e.message ?: "", site)
+            throw YtDlpErrors.classify(e.message ?: "", site, signedIn = cookieFile != null)
         }
         YtDlpJson.parse(res.out, url, site)
     }
@@ -100,7 +100,7 @@ class Engines(private val context: Context) {
         } catch (e: YoutubeDL.CanceledException) {
             throw kotlinx.coroutines.CancellationException("Canceled")
         } catch (e: YoutubeDLException) {
-            throw explain(e.message ?: "", r.site)
+            throw YtDlpErrors.classify(e.message ?: "", r.site, signedIn = cookieFile != null)
         }
         outDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && it.length() > 0 }?.sortedBy { it.name }
             ?: emptyList()
@@ -108,22 +108,4 @@ class Engines(private val context: Context) {
 
     fun cancel(processId: String) { runCatching { YoutubeDL.getInstance().destroyProcessById(processId) } }
 
-    /** Turns yt-dlp's error text into a short, plain reason. */
-    private fun explain(msg: String, site: Site): ReadProblem {
-        val m = msg.lowercase()
-        return when {
-            "unable to download webpage" in m && ("name or service not known" in m || "no address" in m || "network is unreachable" in m || "failed to resolve" in m) -> ReadProblem.Offline()
-            "login" in m || "log in" in m || "sign in to confirm" in m || "cookies" in m && "required" in m || "registered users" in m || "private" in m ->
-                if (site == Site.INSTAGRAM || site == Site.FACEBOOK) ReadProblem.SignInNeeded(site, "This is only visible when signed in. Sign in to ${site.label} in Fitch, then try again.")
-                else ReadProblem.Failed("This site asks for a sign-in, which Fitch doesn't support for ${site.label}.")
-            "there is no video in this post" in m || "no video formats found" in m || "no video found" in m ->
-                if (site == Site.INSTAGRAM || site == Site.FACEBOOK) ReadProblem.SignInNeeded(site, "This post has photos. Sign in to ${site.label} in Fitch to download photos.")
-                else ReadProblem.NothingFound("This link has no video or audio.")
-            "unsupported url" in m -> ReadProblem.NothingFound("Fitch can't download from this link.")
-            "video unavailable" in m || "not available" in m || "removed" in m || "404" in m -> ReadProblem.NothingFound("This video is not available. It may be removed or private.")
-            "429" in m || "too many requests" in m -> ReadProblem.Failed("${site.label} asked to slow down. Wait a few minutes and try again.")
-            else -> ReadProblem.Failed(msg.lineSequence().lastOrNull { it.contains("ERROR") }?.substringAfter("ERROR:")?.trim()?.take(200)
-                ?: "Something went wrong. Update the engine in Settings and try again.")
-        }
-    }
 }

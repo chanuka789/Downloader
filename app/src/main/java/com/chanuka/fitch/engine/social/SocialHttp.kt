@@ -34,21 +34,22 @@ class SocialHttp(
         try {
             client.newCall(req).execute().use { res ->
                 val body = res.body?.string() ?: ""
+                val detail = "HTTP ${res.code} from ${res.request.url.host}${res.request.url.encodedPath}"
                 if (res.code == 401 || res.code == 403 || body.contains("\"require_login\":true") || body.contains("login_required") ||
                     res.request.url.encodedPath.contains("/accounts/login") || res.request.url.encodedPath.startsWith("/login")
-                ) throw ReadProblem.SignInNeeded(site, "Sign in to ${site.label} in Fitch to download this.")
-                if (res.code == 429) throw ReadProblem.Failed("${site.label} asked Fitch to slow down. Wait a few minutes and try again.")
-                if (res.code == 404) throw ReadProblem.NothingFound("This was not found. It may be removed, or only visible to people the owner allows.")
-                if (!res.isSuccessful) throw ReadProblem.Failed("${site.label} answered with an error (${res.code}). Try again later.")
+                ) throw ReadProblem.SignInNeeded(site, "Sign in to ${site.label} in Fitch to download this.", detail)
+                if (res.code == 429) throw ReadProblem.Failed("${site.label} asked Fitch to slow down. Wait a few minutes and try again.", detail)
+                if (res.code == 404) throw ReadProblem.NothingFound("This was not found. It may be removed, or only visible to people the owner allows.", detail)
+                if (!res.isSuccessful) throw ReadProblem.Failed("${site.label} answered with an error (${res.code}). Try again later.", detail)
                 if (body.contains("\"checkpoint_required\"") || body.contains("challenge_required")) {
-                    throw ReadProblem.SignInNeeded(site, "${site.label} wants a security check. Open Accounts in Fitch and sign in again.")
+                    throw ReadProblem.SignInNeeded(site, "${site.label} wants a security check. Open Accounts in Fitch and sign in again.", detail)
                 }
                 return body
             }
         } catch (e: UnknownHostException) {
             throw ReadProblem.Offline()
         } catch (e: IOException) {
-            throw ReadProblem.Failed("The connection to ${site.label} failed. Try again.")
+            throw ReadProblem.Failed("The connection to ${site.label} failed. Try again.", e.message)
         }
     }
 

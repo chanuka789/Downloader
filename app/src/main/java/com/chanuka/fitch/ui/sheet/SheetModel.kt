@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 sealed interface Phase {
     data object Reading : Phase
     data class Ready(val preview: Preview) : Phase
-    data class Problem(val title: String, val text: String, val signInSite: Site? = null) : Phase
+    data class Problem(val title: String, val text: String, val signInSite: Site? = null, val detail: String? = null) : Phase
     data class Downloading(val jobId: Long, val autoStarted: String? = null) : Phase
 }
 
@@ -64,17 +64,17 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
                     download(auto = true)
                 } else phase = Phase.Ready(p)
             } catch (e: ReadProblem.SignInNeeded) {
-                phase = Phase.Problem("Sign in needed", e.message ?: "", e.site)
+                phase = Phase.Problem("Sign in needed", e.message ?: "", e.site, e.detail)
             } catch (e: ReadProblem.Offline) {
-                phase = Phase.Problem("No internet", e.message ?: "")
+                phase = Phase.Problem("No internet", e.message ?: "", detail = e.detail)
             } catch (e: ReadProblem.NothingFound) {
-                phase = Phase.Problem("Nothing to download", e.message ?: "")
+                phase = Phase.Problem("Nothing to download", e.message ?: "", detail = e.detail)
             } catch (e: ReadProblem) {
-                phase = Phase.Problem("Couldn't read this link", e.message ?: "")
+                phase = Phase.Problem("Couldn't read this link", e.message ?: "", detail = e.detail)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                phase = Phase.Problem("Couldn't read this link", e.message ?: "Something went wrong. Try again.")
+                phase = Phase.Problem("Couldn't read this link", e.message ?: "Something went wrong. Try again.", detail = e.javaClass.simpleName)
             }
         }
     }

@@ -108,3 +108,25 @@ class EngineTest {
         assertEquals("audio/mpeg", FileNames.mime("mp3"))
     }
 }
+
+class YtDlpErrorsTest {
+    @Test fun numberWith429IsNotRateLimit() {
+        val out = "[Instagram] Extracting URL: https://www.instagram.com/p/DA4291xyz/\n[Instagram] 3429876: Downloading JSON\nERROR: [Instagram] DA4291xyz: Requested content is not available, rate-limit reached or login required. Use --cookies"
+        val signedOut = com.chanuka.fitch.engine.YtDlpErrors.classify(out, Site.INSTAGRAM, signedIn = false)
+        assertTrue(signedOut is ReadProblem.SignInNeeded)
+        assertTrue(signedOut.detail!!.contains("login required"))
+        val youtube = com.chanuka.fitch.engine.YtDlpErrors.classify("[youtube] 429abc: x\nERROR: [youtube] 429abc: Video unavailable", Site.YOUTUBE, false)
+        assertTrue(youtube is ReadProblem.NothingFound)
+    }
+
+    @Test fun realRateLimitWhenSignedIn() {
+        val r = com.chanuka.fitch.engine.YtDlpErrors.classify("ERROR: [Instagram] x: Unable to download JSON metadata: HTTP Error 429: Too Many Requests", Site.INSTAGRAM, signedIn = true)
+        assertTrue(r is ReadProblem.Failed)
+        assertTrue(r.message!!.contains("slow down"))
+    }
+
+    @Test fun offline() {
+        val r = com.chanuka.fitch.engine.YtDlpErrors.classify("ERROR: Unable to download webpage: <urlopen error [Errno 7] No address associated with hostname>", Site.YOUTUBE, false)
+        assertTrue(r is ReadProblem.Offline)
+    }
+}
