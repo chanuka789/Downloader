@@ -15,6 +15,7 @@ import com.chanuka.fitch.engine.Site
 import com.chanuka.fitch.engine.sizeText
 import com.chanuka.fitch.storage.DirectDownload
 import com.chanuka.fitch.storage.FileNames
+import com.chanuka.fitch.storage.Merger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -74,13 +75,28 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             } else {
                 cookieFile = if (request.useSignIn) repo.sessions.cookieFile(request.site, processId) else null
                 val ua = if (cookieFile != null) repo.sessions.get(request.site)?.userAgent else null
-                val files = repo.engines.download(request, work, cookieFile, ua, processId) { p, total, speed, eta ->
-                    report(id, job.title, p, total ?: 0, speed, eta, 0, speed?.let { "${(p * 100).toInt()}% · $it" } ?: "${(p * 100).toInt()}%")
+                val progress: suspend (Float, Long?, String?, Long) -> Unit = { p, total, speed, eta ->
+                    report(id, job.title, p * 0.98f, total ?: 0, speed, eta, 0, speed?.let { "${(p * 100).toInt()}% · $it" } ?: "${(p * 100).toInt()}%")
+                }
+                val files = try {
+                    repo.engines.download(request, work, cookieFile, ua, processId, progress)
+                } catch (e: ReadProblem) {
+                    val text = (e.detail ?: "") + " " + (e.message ?: "")
+                    if (!request.turbo || !text.contains("aria2c")) throw e
+                    // Turbo (aria2c) didn't work on this phone: finish the same download the normal way, and skip Turbo for a few days.
+                    repo.prefs.update { it.copy(turboFailedAt = System.currentTimeMillis()) }
+                    work.listFiles()?.forEach { it.deleteRecursively() }
+                    dao.note(id, "Turbo didn't work, using normal download…")
+                    repo.engines.download(request.copy(turbo = false), work, cookieFile, ua, processId, progress)
                 }
                 cookieFile?.delete(); cookieFile = null
                 if (files.isEmpty()) throw ReadProblem.Failed("yt-dlp finished but no file was made. Update the engine in Settings and try again.")
-                val main = files.filter { !it.extension.equals("jpg", true) && !it.extension.equals("webp", true) || files.size == 1 }
-                main.forEachIndexed { i, f -> saved += repo.saver.save(f, request.site, if (main.size > 1) "$base ${i + 1}" else base) }
+                val media = files.filter { it.extension.lowercase() !in setOf("jpg", "jpeg", "webp", "png", "json", "vtt", "srt", "part", "ytdl") }.ifEmpty { files }
+                val title = if (request.title.startsWith("http")) media.first().nameWithoutExtension.substringBefore(" [").substringBeforeLast(".f").ifBlank { "Download" } else null
+                if (title != null) dao.rename(id, title)
+                val niceBase = if (title != null) baseName(request.copy(title = title)) else base
+                val outputs = finish(id, media, work, request)
+                outputs.forEachIndexed { i, f -> saved += repo.saver.save(f, request.site, if (outputs.size > 1) "$niceBase ${i + 1}" else niceBase) }
             }
             dao.done(id, repo.json.encodeToString(ListSerializer(SavedFile.serializer()), saved))
             request.infoJson?.let { File(it).delete() }
@@ -106,6 +122,29 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             running.remove(id)
             work.deleteRecursively()
         }
+    }
+
+    /**
+     * Joins separate video and audio files with Android's MediaMuxer (no FFmpeg), and turns
+     * Opus-in-WEBM audio into a .opus file. If joining isn't possible, both files are kept as they are.
+     */
+    private suspend fun finish(id: Long, media: List<File>, work: File, request: DownloadRequest): List<File> {
+        if (media.size == 2) {
+            val t = media.map { Merger.tracks(it) }
+            val videoOnly = media.indices.firstOrNull { t[it].video != null && t[it].audio == null }
+            val audioOnly = media.indices.firstOrNull { t[it].video == null && t[it].audio != null }
+            if (videoOnly != null && audioOnly != null) {
+                dao.note(id, "Joining video and audio…")
+                return runCatching { listOf(Merger.join(listOf(media[videoOnly], media[audioOnly]), File(work, "joined"))) }.getOrElse { media }
+            }
+        }
+        if (media.size == 1 && request.mode == "AUDIO" && media[0].extension.lowercase() == "webm") {
+            val t = Merger.tracks(media[0])
+            if (t.video == null && t.audio == android.media.MediaFormat.MIMETYPE_AUDIO_OPUS) {
+                return runCatching { listOf(Merger.join(media, File(work, "audio"))) }.getOrElse { media }
+            }
+        }
+        return media
     }
 
     private suspend fun report(id: Long, title: String, p: Float, total: Long, speed: String?, eta: Long, done: Int, line: String) {

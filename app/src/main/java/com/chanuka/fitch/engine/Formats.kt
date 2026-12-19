@@ -23,28 +23,22 @@ object Formats {
         o += "--socket-timeout" to "20"
         if (cookieFile != null) o += "--cookies" to cookieFile
         if (userAgent != null) o += "--add-header" to "User-Agent:$userAgent"
+        // No FFmpeg in the app: yt-dlp saves video and audio as separate files and Fitch joins them with Android's own tools.
+        o += "--fixup" to "never"
+        o += "--no-abort-on-error" to null
         if (r.mode == "AUDIO") {
-            o += "-f" to "ba/b"
-            o += "-x" to null
-            o += "--audio-format" to r.audioFormat.lowercase()
-            o += "--audio-quality" to "${r.bitrate}K"
-            o += "--embed-metadata" to null
-            if (r.audioFormat != "OPUS") {
-                o += "--embed-thumbnail" to null
-                o += "--convert-thumbnails" to "jpg"
-            }
+            // The site's own audio, not re-encoded: M4A (AAC) or Opus.
+            o += "-f" to if (r.audioFormat == "OPUS") "ba[acodec=opus]/ba[ext=webm]/ba/b" else "ba[ext=m4a]/ba[acodec^=mp4a]/ba/b"
         } else {
             val h = r.height
-            val limit = if (h > 0) "[height<=$h]" else ""
-            o += "-f" to "bv*$limit+ba/b$limit/bv*+ba/b"
-            val prefer = when (r.container) {
-                "WEBM" -> "vcodec:vp9,acodec:opus"
-                "MKV" -> "vcodec,acodec"
-                else -> "vcodec:h264,acodec:m4a"
+            val lim = if (h > 0) "[height<=$h]" else ""
+            o += "-f" to if (r.container == "WEBM") {
+                "bv*$lim[ext=webm]+ba[ext=webm]/b$lim[ext=webm]/bv*$lim[vcodec^=avc1]+ba[ext=m4a]/b$lim/b"
+            } else {
+                // MP4 needs H.264 + AAC. YouTube has no H.264 above 1080p, so higher qualities come as WEBM (VP9 + Opus).
+                "bv*$lim[vcodec^=avc1]+ba[ext=m4a]/b$lim[ext=mp4]/bv*$lim[ext=webm]+ba[ext=webm]/b$lim/b"
             }
-            o += "-S" to (if (h > 0) "res:$h,$prefer" else prefer)
-            o += "--merge-output-format" to r.container.lowercase()
-            o += "--embed-metadata" to null
+            o += "-S" to (if (h > 0) "res:$h" else "res")
         }
         return o
     }

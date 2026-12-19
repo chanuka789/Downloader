@@ -57,6 +57,8 @@ interface DownloadDao {
     @Query("UPDATE downloads SET status = 'DONE', progress = 1, files = :files, itemsDone = itemCount, speed = NULL WHERE id = :id") suspend fun done(id: Long, files: String)
     @Query("UPDATE downloads SET status = 'FAILED', error = 'Fitch was closed during the download. Tap Retry.' WHERE status IN ('QUEUED','RUNNING')") suspend fun failInterrupted()
     @Query("DELETE FROM downloads WHERE id = :id") suspend fun delete(id: Long)
+    @Query("UPDATE downloads SET title = :title WHERE id = :id") suspend fun rename(id: Long, title: String)
+    @Query("UPDATE downloads SET speed = :note WHERE id = :id") suspend fun note(id: Long, note: String)
     @Query("DELETE FROM downloads WHERE status NOT IN ('QUEUED','RUNNING')") suspend fun clearFinished()
     @Query("DELETE FROM downloads") suspend fun deleteAll()
 }

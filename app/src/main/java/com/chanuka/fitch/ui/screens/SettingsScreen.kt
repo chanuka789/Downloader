@@ -33,6 +33,7 @@ import com.chanuka.fitch.BuildConfig
 import com.chanuka.fitch.MainActivity
 import com.chanuka.fitch.Repo
 import com.chanuka.fitch.data.Sessions
+import com.chanuka.fitch.data.normal
 import com.chanuka.fitch.engine.EngineState
 import com.chanuka.fitch.engine.Site
 import com.chanuka.fitch.ui.components.Fitch
@@ -78,9 +79,9 @@ fun SettingsScreen() {
                 Text("Video quality", style = MaterialTheme.typography.titleSmall, color = c.ink)
                 Pills(listOf(2160, 1440, 1080, 720, 480).map { "${it}p" }, "${s.defaults.height}p") { v -> repo.prefs.update { it.copy(defaults = it.defaults.copy(height = v.removeSuffix("p").toInt())) } }
                 Text("Video format", style = MaterialTheme.typography.titleSmall, color = c.ink, modifier = Modifier.padding(top = 14.dp))
-                Pills(listOf("MP4", "WEBM", "MKV"), s.defaults.container) { v -> repo.prefs.update { it.copy(defaults = it.defaults.copy(container = v)) } }
+                Pills(listOf("MP4", "WEBM"), s.defaults.normal().container) { v -> repo.prefs.update { it.copy(defaults = it.defaults.copy(container = v)) } }
                 Text("Audio format", style = MaterialTheme.typography.titleSmall, color = c.ink, modifier = Modifier.padding(top = 14.dp))
-                Pills(listOf("MP3", "M4A", "OPUS"), s.defaults.audioFormat) { v -> repo.prefs.update { it.copy(defaults = it.defaults.copy(audioFormat = v)) } }
+                Pills(listOf("M4A", "OPUS"), s.defaults.normal().audioFormat) { v -> repo.prefs.update { it.copy(defaults = it.defaults.copy(audioFormat = v)) } }
             }
         }
         if (s.remember.isNotEmpty()) {
@@ -90,7 +91,7 @@ fun SettingsScreen() {
                     s.remember.entries.forEachIndexed { i, (site, ch) ->
                         if (i > 0) ThinDivider()
                         val label = runCatching { Site.valueOf(site).label }.getOrDefault(site)
-                        ListRow(label, subtitle = if (ch.mode == "AUDIO") "${ch.audioFormat} · ${ch.bitrate} kbps" else "${ch.height}p · ${ch.container}",
+                        ListRow(label, subtitle = if (ch.mode == "AUDIO") ch.normal().audioFormat else "${ch.height}p · ${ch.normal().container}",
                             trailing = { SecondaryButton("Forget", { repo.prefs.update { it.copy(remember = it.remember - site) } }) })
                     }
                 }
@@ -101,9 +102,11 @@ fun SettingsScreen() {
         item {
             ListCard(Modifier.widthIn(max = 640.dp)) {
                 ListRow(
-                    "Turbo downloads", subtitle = "16 connections per file with aria2c. Turn off if a site has problems.",
+                    "Turbo downloads",
+                    subtitle = if (s.turbo && !s.turboNow) "Didn't work on this phone last time, so normal downloads are used for a few days."
+                    else "16 connections per file with aria2c. If it fails, Fitch finishes the normal way.",
                     leading = { IconTile(Lucide.Zap) },
-                    trailing = { FitchToggle(s.turbo, { v -> repo.prefs.update { it.copy(turbo = v) } }) },
+                    trailing = { FitchToggle(s.turbo, { v -> repo.prefs.update { it.copy(turbo = v, turboFailedAt = 0) } }) },
                 )
             }
         }
@@ -165,7 +168,7 @@ fun SettingsScreen() {
                 Text("Fitch ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium, color = c.ink)
                 Text(
                     "Download engine based on Seal by JunkFood02 (GPL-3.0). Uses yt-dlp (Unlicense), youtubedl-android (GPL-3.0), " +
-                        "Python and FFmpeg (LGPL/GPL). DM Sans font (SIL Open Font License), Lucide icons (ISC). " +
+                        "Python and aria2c (GPL-2.0). DM Sans font (SIL Open Font License), Lucide icons (ISC). " +
                         "Fitch is GPL-3.0. For personal use: only download what you have the right to keep.",
                     style = MaterialTheme.typography.bodySmall, color = c.soft, modifier = Modifier.padding(top = 6.dp),
                 )

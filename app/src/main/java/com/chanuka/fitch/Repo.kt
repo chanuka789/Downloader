@@ -21,7 +21,7 @@ class Repo private constructor(val context: Context) {
     val box = SecretBox(context)
     val sessions = Sessions(context, box)
     val db = FitchDatabase.create(context)
-    val engines = Engines(context) { prefs.settings.value.turbo }
+    val engines = Engines(context) { prefs.settings.value.turboNow }
     val saver = Saver(context)
     val userAgent: String by lazy {
         runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(

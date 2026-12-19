@@ -116,7 +116,6 @@ dependencies {
     implementation(libs.work.runtime.ktx)
     implementation(libs.biometric)
     implementation(libs.youtubedl.library)
-    implementation(libs.youtubedl.ffmpeg)
     implementation(libs.youtubedl.aria2c)
 
     testImplementation(libs.junit)

@@ -13,7 +13,7 @@ data class Choice(
     val mode: String = "VIDEO",
     val height: Int = 1080,
     val container: String = "MP4",
-    val audioFormat: String = "MP3",
+    val audioFormat: String = "M4A",
     val bitrate: Int = 320,
 )
 
@@ -28,9 +28,18 @@ data class Settings(
     val bulkWarningSeen: Boolean = false,
     /** aria2c with 16 connections per file: much faster on most connections. */
     val turbo: Boolean = true,
+    /** When Turbo last failed on this phone; Fitch then skips it for 3 days and uses normal downloads. */
+    val turboFailedAt: Long = 0,
 ) {
-    fun remembered(site: Site): Choice? = remember[site.name]
+    fun remembered(site: Site): Choice? = remember[site.name]?.normal()
+    val turboNow: Boolean get() = turbo && System.currentTimeMillis() - turboFailedAt > 3L * 24 * 3600_000
 }
+
+/** Older versions offered MP3 and MKV, which need FFmpeg: they become M4A and MP4. */
+fun Choice.normal(): Choice = copy(
+    audioFormat = if (audioFormat == "OPUS") "OPUS" else "M4A",
+    container = if (container == "WEBM") "WEBM" else "MP4",
+)
 
 /** Plain settings (nothing secret here; sessions live in [SecretBox]). */
 class Prefs(context: Context) {

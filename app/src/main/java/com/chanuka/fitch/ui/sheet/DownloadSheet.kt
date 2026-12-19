@@ -60,7 +60,6 @@ import com.chanuka.fitch.engine.MediaItem
 import com.chanuka.fitch.engine.Mode
 import com.chanuka.fitch.engine.Preview
 import com.chanuka.fitch.engine.YtDlpJson
-import com.chanuka.fitch.engine.audioSize
 import com.chanuka.fitch.engine.sizeText
 import com.chanuka.fitch.ui.components.CircleButton
 import com.chanuka.fitch.ui.components.Fitch
@@ -101,7 +100,7 @@ fun DownloadSheet(
         AnimatedContent(model.phase, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, contentKey = { it::class }, label = "phase") { phase ->
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 when (phase) {
-                    Phase.Reading -> Reading(model, onClose)
+                    is Phase.Reading -> Reading(model, phase.peek, onClose)
                     is Phase.Problem -> Problem(phase, onClose, onSignIn, model::retry)
                     is Phase.Ready -> Ready(model, phase.preview, onClose)
                     is Phase.Downloading -> Downloading(phase, onClose, autoCloseWhenDone)
@@ -136,10 +135,11 @@ private fun Header(title: String, siteLabel: String, author: String?, thumb: Str
 }
 
 @Composable
-private fun ColumnScope.Reading(model: SheetModel, onClose: () -> Unit) {
+private fun ColumnScope.Reading(model: SheetModel, peek: com.chanuka.fitch.engine.Peek?, onClose: () -> Unit) {
     val c = LocalTallyColors.current
     val t = rememberInfiniteTransition(label = "shimmer").animateFloat(0.35f, 0.8f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "a")
-    Row(horizontalArrangement = Arrangement.spacedBy(13.dp), verticalAlignment = Alignment.Top) {
+    if (peek != null) Header(peek.title, model.site.label, peek.author, peek.thumbnail, null, false, onClose)
+    else Row(horizontalArrangement = Arrangement.spacedBy(13.dp), verticalAlignment = Alignment.Top) {
         Box(Modifier.size(116.dp, 66.dp).graphicsLayer { alpha = t.value }.clip(Fitch.TileShape).background(c.track))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.fillMaxWidth(0.9f).height(14.dp).graphicsLayer { alpha = t.value }.clip(Fitch.ChipShape).background(c.track))
@@ -148,7 +148,16 @@ private fun ColumnScope.Reading(model: SheetModel, onClose: () -> Unit) {
         CircleButton(Lucide.X, "Close", onClose, size = 36.dp, tint = c.soft)
     }
     Box(Modifier.fillMaxWidth().height(48.dp).graphicsLayer { alpha = t.value }.clip(RoundedCornerShape(16.dp)).background(c.track))
-    Text("Reading ${model.site.label} link…", style = MaterialTheme.typography.bodyMedium, color = c.soft, modifier = Modifier.align(Alignment.CenterHorizontally))
+    Text("Reading the qualities from ${model.site.label}…", style = MaterialTheme.typography.bodyMedium, color = c.soft, modifier = Modifier.align(Alignment.CenterHorizontally))
+    val social = model.site == com.chanuka.fitch.engine.Site.INSTAGRAM || model.site == com.chanuka.fitch.engine.Site.FACEBOOK
+    if (!social) {
+        val d = remember { with(Repo.get(model.repoContext).prefs.settings.value.defaults) { com.chanuka.fitch.data.Choice(mode, height, container, audioFormat, bitrate) }.let { it.copy(audioFormat = if (it.audioFormat == "OPUS") "OPUS" else "M4A", container = if (it.container == "WEBM") "WEBM" else "MP4") } }
+        // No need to wait: download now with your usual choice.
+        PrimaryButton(
+            if (d.mode == "AUDIO") "Download now · ${d.audioFormat}" else "Download now · ${d.height}p ${d.container}",
+            { model.downloadNow() }, Modifier.fillMaxWidth(), icon = Lucide.Zap,
+        )
+    }
 }
 
 @Composable
@@ -208,27 +217,29 @@ private fun ColumnScope.Ready(model: SheetModel, p: Preview, onClose: () -> Unit
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Format", style = MaterialTheme.typography.titleSmall, color = c.ink)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("MP4", "WEBM", "MKV").forEach { f -> FormatPill(f, model.container == f) { model.container = f } }
+                    listOf("MP4", "WEBM").forEach { f -> FormatPill(f, model.container == f) { model.container = f } }
                 }
+                val codec = p.videoOptions.firstOrNull { it.height == model.height }?.detail
+                if (model.container == "MP4" && (codec == "VP9" || codec == "AV1") && model.height > 1080) Text(
+                    "${p.site.label} has no MP4 above 1080p, so this one saves as WEBM.",
+                    style = MaterialTheme.typography.bodySmall, color = c.soft,
+                )
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text("Audio quality", style = MaterialTheme.typography.titleSmall, color = c.ink)
-                Grid(listOf(320, 256, 128), columns = 3) { b ->
-                    OptionChip("${b}k", sizeText(audioSize(b, p.durationSec)).replace("size unknown", "—"), model.bitrate == b, { model.bitrate = b }, Modifier.fillMaxWidth())
+                Text("Audio", style = MaterialTheme.typography.titleSmall, color = c.ink)
+                val options = p.audioOptions.ifEmpty { listOf(com.chanuka.fitch.engine.AudioOption("M4A", null, null)) }
+                Grid(options, columns = 2) { a ->
+                    val sub = listOfNotNull(a.kbps?.let { "$it kbps" }, a.sizeBytes?.let { sizeText(it) }).joinToString(" · ").ifEmpty { "Best quality" }
+                    OptionChip(a.format, sub, model.audioFormat == a.format, { model.audioFormat = a.format }, Modifier.fillMaxWidth())
                 }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text("Format", style = MaterialTheme.typography.titleSmall, color = c.ink)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("MP3", "M4A", "OPUS").forEach { f -> FormatPill(f, model.audioFormat == f) { model.audioFormat = f } }
-                }
+                Text("Saved as the site sends it, with no quality loss.", style = MaterialTheme.typography.bodySmall, color = c.soft)
             }
         }
         Column(Modifier.fillMaxWidth().clip(Fitch.ListShape).background(c.field).border(1.dp, c.cardEdge, Fitch.ListShape).padding(horizontal = 15.dp, vertical = 3.dp)) {
             InfoRow("File size", sizeText(model.sizeNow))
             ThinDivider()
-            InfoRow("Details", if (model.mode == Mode.AUDIO) "${model.audioFormat} · ${model.bitrate} kbps" else p.videoOptions.firstOrNull { it.height == model.height }?.detail ?: "Video")
+            InfoRow("Details", if (model.mode == Mode.AUDIO) model.summary(p) else p.videoOptions.firstOrNull { it.height == model.height }?.detail ?: "Video")
             ThinDivider()
             InfoRow("Saves to", if (model.mode == Mode.AUDIO) "Music/Fitch" else "Download/Fitch/${p.site.folder}")
         }

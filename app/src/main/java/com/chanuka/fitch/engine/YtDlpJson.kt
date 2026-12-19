@@ -66,7 +66,16 @@ object YtDlpJson {
         val hasAudio = audioOnly.isNotEmpty() || formats.any { it.str("acodec").let { a -> a != null && a != "none" } } ||
             entry.str("acodec").let { it != null && it != "none" }
 
+        // Audio choices: the best M4A (AAC) and the best Opus file the site has.
+        val audioOptions = buildList {
+            audioOnly.filter { it.str("ext") == "m4a" || it.str("acodec")?.startsWith("mp4a") == true }.maxByOrNull { it.num("abr") ?: it.num("tbr") ?: 0.0 }
+                ?.let { add(AudioOption("M4A", (it.num("abr") ?: it.num("tbr"))?.toInt(), sizeOf(it, duration))) }
+            audioOnly.filter { it.str("acodec") == "opus" }.maxByOrNull { it.num("abr") ?: it.num("tbr") ?: 0.0 }
+                ?.let { add(AudioOption("OPUS", (it.num("abr") ?: it.num("tbr"))?.toInt(), sizeOf(it, duration))) }
+            if (isEmpty() && (audioOnly.isNotEmpty() || hasAudio)) add(AudioOption("M4A", null, audioOnly.mapNotNull { sizeOf(it, duration) }.maxOrNull()))
+        }
         return Preview(
+            audioOptions = audioOptions,
             url = url,
             site = site,
             title = entry.str("title")?.takeIf { it.isNotBlank() } ?: entry.str("description")?.take(80) ?: "Untitled",

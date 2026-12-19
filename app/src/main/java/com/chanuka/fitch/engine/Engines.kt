@@ -1,7 +1,6 @@
 package com.chanuka.fitch.engine
 
 import android.content.Context
-import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLException
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -21,7 +20,7 @@ sealed interface EngineState {
     data object Updating : EngineState
 }
 
-/** yt-dlp (with its own Python) and ffmpeg, both inside the app. Start-up is from Seal's App.kt. */
+/** yt-dlp (with its own Python) and aria2c, inside the app. Video and audio are joined by Android itself (storage/Merger.kt). */
 class Engines(private val context: Context, private val turbo: () -> Boolean = { true }) {
     /** yt-dlp keeps YouTube's player files and solved checks here, so later links start faster. */
     private val cacheDir: String get() = File(context.filesDir, "yt-dlp-cache").apply { mkdirs() }.absolutePath
@@ -37,7 +36,6 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
             if (started) return@withLock
             try {
                 YoutubeDL.getInstance().init(context)
-                FFmpeg.getInstance().init(context)
                 runCatching { com.yausername.aria2c.Aria2c.getInstance().init(context) }
                 started = true
                 _state.value = EngineState.Ready(runCatching { YoutubeDL.getInstance().version(context) }.getOrNull())

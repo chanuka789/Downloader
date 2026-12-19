@@ -1,6 +1,7 @@
 package com.chanuka.fitch
 
 import com.chanuka.fitch.data.CookieFile
+import com.chanuka.fitch.data.normal
 import com.chanuka.fitch.engine.DownloadRequest
 import com.chanuka.fitch.engine.EngineKind
 import com.chanuka.fitch.engine.Formats
@@ -56,25 +57,44 @@ class EngineTest {
         YtDlpJson.parse("ERROR: nope", "u", Site.OTHER)
     }
 
-    @Test fun videoOptions() {
+    @Test fun videoOptionsWithoutFfmpeg() {
         val r = DownloadRequest(url = "u", site = Site.YOUTUBE, title = "t", engine = "YTDLP", height = 720, container = "MP4")
         val o = Formats.options(r, "/out", "/c.txt", "UA").toMap()
-        assertEquals("bv*[height<=720]+ba/b[height<=720]/bv*+ba/b", o["-f"])
-        assertEquals("res:720,vcodec:h264,acodec:m4a", o["-S"])
-        assertEquals("mp4", o["--merge-output-format"])
+        assertTrue(o["-f"]!!.startsWith("bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]"))
+        assertTrue(o["-f"]!!.contains("[ext=webm]+ba[ext=webm]"))
+        assertEquals("res:720", o["-S"])
+        assertEquals("never", o["--fixup"])
+        assertFalse(o.containsKey("--merge-output-format"))
+        assertFalse(o.containsKey("--embed-metadata"))
         assertEquals("/c.txt", o["--cookies"])
         assertEquals("User-Agent:UA", o["--add-header"])
-        assertFalse(o.containsKey("-x"))
     }
 
-    @Test fun audioOptions() {
-        val r = DownloadRequest(url = "u", site = Site.YOUTUBE, title = "t", engine = "YTDLP", mode = "AUDIO", audioFormat = "OPUS", bitrate = 256)
+    @Test fun audioOptionsWithoutFfmpeg() {
+        val r = DownloadRequest(url = "u", site = Site.YOUTUBE, title = "t", engine = "YTDLP", mode = "AUDIO", audioFormat = "OPUS")
         val o = Formats.options(r, "/out", null, null).toMap()
-        assertTrue(o.containsKey("-x"))
-        assertEquals("opus", o["--audio-format"])
-        assertEquals("256K", o["--audio-quality"])
-        assertFalse(o.containsKey("--cookies"))
-        assertFalse(o.containsKey("--embed-thumbnail"))
+        assertEquals("ba[acodec=opus]/ba[ext=webm]/ba/b", o["-f"])
+        assertFalse(o.containsKey("-x"))
+        assertFalse(o.containsKey("--audio-format"))
+        assertEquals("ba[ext=m4a]/ba[acodec^=mp4a]/ba/b", Formats.options(r.copy(audioFormat = "M4A"), "/o", null, null).toMap()["-f"])
+    }
+
+    @Test fun audioChoicesFromYtDlp() {
+        val p = YtDlpJson.parse(ytJson, "https://youtu.be/abc", Site.YOUTUBE)
+        assertEquals(listOf("M4A", "OPUS"), p.audioOptions.map { it.format })
+        assertEquals(129, p.audioOptions[0].kbps)
+        assertEquals(4_000_000L, p.audioOptions[0].sizeBytes)
+    }
+
+    @Test fun oldChoicesBecomeFfmpegFree() {
+        val c = com.chanuka.fitch.data.Choice(audioFormat = "MP3", container = "MKV")
+        assertEquals("M4A", c.normal().audioFormat)
+        assertEquals("MP4", c.normal().container)
+    }
+
+    @Test fun youtubePeek() {
+        val p = com.chanuka.fitch.engine.Peeker.parse("""{"title":"Song","author_name":"Band","thumbnail_url":"https://i.ytimg.com/vi/x/hq.jpg"}""")!!
+        assertEquals("Song", p.title); assertEquals("Band", p.author)
     }
 
     @Test fun progressLine() {

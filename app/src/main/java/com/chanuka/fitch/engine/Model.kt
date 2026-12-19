@@ -6,6 +6,10 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class VideoOption(val height: Int, val sizeBytes: Long?, val detail: String)
 
+/** One audio choice: the site's own file in this format (nothing is re-encoded). */
+@Serializable
+data class AudioOption(val format: String, val kbps: Int?, val sizeBytes: Long?)
+
 /** One photo or video in a post, carousel, album or story, with a direct file link. */
 @Serializable
 data class MediaItem(
@@ -40,6 +44,7 @@ data class Preview(
     val privateAccount: Boolean = false,
     /** What yt-dlp found, saved so the download doesn't ask the site again (faster start). */
     val infoJson: String? = null,
+    val audioOptions: List<AudioOption> = emptyList(),
 )
 
 enum class Mode { VIDEO, AUDIO, PHOTO }
