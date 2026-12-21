@@ -272,8 +272,16 @@ private fun ColumnScope.ItemsPicker(model: SheetModel, p: Preview) {
     Grid(items.indices.toList(), columns = if (story) 4 else 3) { i ->
         Tile(items[i], i in model.selected, story) { model.selected = if (i in model.selected) model.selected - i else model.selected + i }
     }
+    // Videos that come in several qualities: pick one (the best is chosen to start with).
+    val qualities = model.directQualities(p)
+    if (qualities.isNotEmpty() && model.selected.any { items.getOrNull(it)?.isVideo == true }) Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text("Video quality", style = MaterialTheme.typography.titleSmall, color = c.ink)
+        Grid(qualities, columns = 3) { h ->
+            OptionChip("${h}p", if (h == qualities.first()) "Best" else "Smaller file", model.height == h, { model.height = h }, Modifier.fillMaxWidth())
+        }
+    }
     Column(Modifier.fillMaxWidth().clip(Fitch.ListShape).background(c.field).border(1.dp, c.cardEdge, Fitch.ListShape).padding(horizontal = 15.dp, vertical = 3.dp)) {
-        InfoRow("Quality", "Original · photos JPG, videos MP4")
+        InfoRow("Quality", if (qualities.isNotEmpty() && model.height > 0) "Photos original · videos ${model.height}p MP4" else "Original · photos JPG, videos MP4")
         ThinDivider()
         InfoRow("Saves to", "Download/Fitch/${p.site.folder}")
     }

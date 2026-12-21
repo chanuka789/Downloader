@@ -1,6 +1,7 @@
 package com.chanuka.fitch
 
 import com.chanuka.fitch.engine.social.FacebookParse
+import com.chanuka.fitch.engine.variantFor
 import com.chanuka.fitch.engine.social.InstagramParse
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -134,5 +135,48 @@ class StoryAccountTest {
             """{"users":[{"user":{"username":"other","pk":"1"}},{"user":{"username":"Waruniiiiii_","pk":"5501234567"}}]}""",
         ) as kotlinx.serialization.json.JsonObject
         assertEquals("5501234567", InstagramParse.userIdFromSearch(body, "waruniiiiii_"))
+    }
+
+    private val dashManifest = """<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period><AdaptationSet contentType="video">
+        <Representation id="1v" mimeType="video/mp4" codecs="avc1.4D401E" width="540" height="960" bandwidth="600000"><BaseURL>https://cdn/v540.mp4?a=1&amp;b=2</BaseURL><SegmentBase indexRange="0-100"/></Representation>
+        <Representation id="2v" mimeType="video/mp4" codecs="avc1.64001F" width="1080" height="1920" bandwidth="3000000"><BaseURL>https://cdn/v1080.mp4?a=1&amp;b=2</BaseURL></Representation>
+        <Representation id="3v" mimeType="video/mp4" codecs="vp09.00.40.08" width="1440" height="2560" bandwidth="4000000"><BaseURL>https://cdn/vp9.mp4</BaseURL></Representation>
+      </AdaptationSet><AdaptationSet contentType="audio">
+        <Representation id="4a" mimeType="audio/mp4" codecs="mp4a.40.5" bandwidth="64000"><BaseURL>https://cdn/a.m4a?x=1&amp;y=2</BaseURL></Representation>
+      </AdaptationSet></Period></MPD>"""
+
+    @Test fun instagramDashIsSharperThanVideoVersions() {
+        val m = Json.parseToJsonElement(
+            """{"pk":"9","media_type":2,"has_audio":true,"image_versions2":{"candidates":[{"url":"https://cdn/t.jpg","width":720,"height":1280}]},
+               "video_versions":[{"url":"https://cdn/p480.mp4","width":480,"height":854},{"url":"https://cdn/p720.mp4","width":720,"height":1280}],
+               "video_dash_manifest":${kotlinx.serialization.json.JsonPrimitive(dashManifest).toString()}}""",
+        ).jsonObject
+        val item = InstagramParse.items(m).single()
+        // VP9 can't be joined with AAC sound on the phone, so the best is the 1080p H.264 file plus its sound.
+        assertEquals(listOf(1080, 720, 540, 480), item.variants.map { it.height })
+        assertEquals("https://cdn/v1080.mp4?a=1&b=2", item.variants[0].url)
+        assertEquals("https://cdn/a.m4a?x=1&y=2", item.variants[0].audioUrl)
+        // 720p only exists as one file with sound: no joining needed.
+        assertEquals(null, item.variants[1].audioUrl)
+        assertEquals(item.variants[0].url, item.url)
+        assertEquals(1080, item.variantFor(0)?.height)
+        assertEquals(720, item.variantFor(720)?.height)
+        assertEquals(480, item.variantFor(144)?.height)
+    }
+
+    @Test fun silentDashIsNotUsedForAVideoWithSound() {
+        val noAudio = dashManifest.replace(Regex("<AdaptationSet contentType=\"audio\">.*?</AdaptationSet>", RegexOption.DOT_MATCHES_ALL), "")
+        val m = Json.parseToJsonElement(
+            """{"pk":"9","media_type":2,"video_versions":[{"url":"https://cdn/p720.mp4","width":720,"height":1280}],
+               "video_dash_manifest":${kotlinx.serialization.json.JsonPrimitive(noAudio).toString()}}""",
+        ).jsonObject
+        assertEquals(listOf("https://cdn/p720.mp4"), InstagramParse.items(m).single().variants.map { it.url })
+    }
+
+    @Test fun facebookSkipsSdCopyOfHdVideo() {
+        val page = """{"video":{"id":"77","browser_native_hd_url":"https:\/\/video.fbcdn.net\/v\/111_222_333_n.mp4?x=1","browser_native_sd_url":"https:\/\/video.fbcdn.net\/v\/444_555_666_n.mp4?x=1"}}"""
+        val media = FacebookParse.media(page, stories = false)
+        assertEquals(1, media.size)
+        assertTrue(media[0].url.contains("111_222_333"))
     }
 }

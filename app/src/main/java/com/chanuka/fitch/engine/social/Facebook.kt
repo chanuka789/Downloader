@@ -57,11 +57,15 @@ object FacebookParse {
 
     fun media(page: String, stories: Boolean): List<MediaItem> {
         val out = linkedMapOf<String, MediaItem>()
-        // Videos: the best quality of each video found on the page.
-        for (key in videoKeys) {
+        // Videos: the best quality of each video found on the page. A video's HD and SD links sit side by side,
+        // with different file names: a link close to a better one is the same video in lower quality, so it is skipped.
+        val at = videoKeys.map { k -> Regex(""""$k"\s*:\s*"https""").findAll(page).map { it.range.first }.toList() }
+        for ((k, key) in videoKeys.withIndex()) {
+            val better = at.take(k).flatten()
             Regex(""""$key"\s*:\s*("(?:[^"\\]|\\.)*")""").findAll(page).forEach { m ->
                 val u = unescape(m.groupValues[1]) ?: return@forEach
                 if (!u.startsWith("https://")) return@forEach
+                if (better.any { kotlin.math.abs(it - m.range.first) < 3000 }) return@forEach
                 val id = Regex("""/(\d+)_\d+_\d+_n\.mp4""").find(u)?.groupValues?.get(1) ?: u.substringBefore('?')
                 if (out.values.none { it.isVideo && it.id == id }) out[u.substringBefore('?')] = MediaItem(url = u, isVideo = true, id = id)
             }

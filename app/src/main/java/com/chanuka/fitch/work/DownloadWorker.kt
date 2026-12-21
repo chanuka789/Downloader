@@ -10,6 +10,9 @@ import com.chanuka.fitch.Repo
 import com.chanuka.fitch.data.SavedFile
 import com.chanuka.fitch.data.Status
 import com.chanuka.fitch.engine.DownloadRequest
+import com.chanuka.fitch.engine.MediaItem
+import com.chanuka.fitch.engine.VideoVariant
+import com.chanuka.fitch.engine.variantFor
 import com.chanuka.fitch.engine.ReadProblem
 import com.chanuka.fitch.engine.Site
 import com.chanuka.fitch.engine.sizeText
@@ -61,12 +64,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (request.engine == "DIRECT") {
                 val total = request.items.size
                 request.items.forEachIndexed { i, item ->
-                    val ext = FileNames.extFromUrl(item.url, item.isVideo)
-                    val f = File(work, "item_$i.$ext")
-                    DirectDownload.fetch(item.url, f, repo.userAgent) { done, size ->
-                        val p = (i + if (size > 0) done.toFloat() / size else 0f) / total
-                        report(id, job.title, p, size, null, 0, i, "${i + 1} of $total")
+                    val step: suspend (Float, Long) -> Unit = { part, size ->
+                        report(id, job.title, (i + part) / total, size, null, 0, i, "${i + 1} of $total")
                     }
+                    val f = fetchItem(id, item, request.height, work, i, step)
                     saved += repo.saver.save(f, request.site, if (total > 1) "$base ${i + 1}" else base)
                     f.delete()
                     // A short pause between items keeps a normal, human pace.
@@ -122,6 +123,44 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             running.remove(id)
             work.deleteRecursively()
         }
+    }
+
+    /**
+     * One photo or video from a direct link, in the chosen quality. A sharp video that comes as a
+     * video-only file plus a sound file is joined into one MP4; if that fails, the next quality is used.
+     */
+    private suspend fun fetchItem(id: Long, item: MediaItem, height: Int, work: File, i: Int, step: suspend (Float, Long) -> Unit): File {
+        val chosen = item.variantFor(height)
+        // The chosen quality first, then smaller ones, then the item's own link.
+        val tries = buildList {
+            if (chosen != null) { add(chosen); addAll(item.variants.dropWhile { it != chosen }.drop(1)) }
+            if (none { it.url == item.url }) add(VideoVariant(0, item.url, null, null))
+        }
+        var last: Exception? = null
+        for ((n, v) in tries.withIndex()) {
+            val ext = FileNames.extFromUrl(v.url, item.isVideo)
+            val f = File(work, "item_${i}_$n.$ext")
+            try {
+                if (v.audioUrl == null) {
+                    DirectDownload.fetch(v.url, f, repo.userAgent) { done, size -> step(if (size > 0) done.toFloat() / size else 0f, size) }
+                    return f
+                }
+                val video = File(work, "item_${i}_${n}_v.mp4")
+                val audio = File(work, "item_${i}_${n}_a.m4a")
+                DirectDownload.fetch(v.url, video, repo.userAgent) { done, size -> step(if (size > 0) 0.85f * done / size else 0f, size) }
+                DirectDownload.fetch(v.audioUrl, audio, repo.userAgent) { done, size -> step(0.85f + if (size > 0) 0.15f * done / size else 0f, size) }
+                dao.note(id, "Joining video and audio…")
+                val joined = Merger.join(listOf(video, audio), File(work, "item_${i}_${n}_joined"))
+                video.delete(); audio.delete()
+                return joined
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                last = e
+                work.listFiles()?.filter { it.name.startsWith("item_${i}_${n}") }?.forEach { it.delete() }
+            }
+        }
+        throw last ?: java.io.IOException("Nothing to download.")
     }
 
     /**

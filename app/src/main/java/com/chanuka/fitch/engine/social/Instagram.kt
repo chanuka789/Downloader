@@ -6,6 +6,7 @@ import com.chanuka.fitch.engine.Preview
 import com.chanuka.fitch.engine.EngineKind
 import com.chanuka.fitch.engine.ReadProblem
 import com.chanuka.fitch.engine.Site
+import com.chanuka.fitch.engine.VideoVariant
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -45,7 +46,7 @@ class Instagram(private val http: SocialHttp) {
 
     private fun postFromApi(shortcode: String, url: String): Preview {
         val id = InstagramParse.mediaId(shortcode)
-        val body = http.getJson("https://www.instagram.com/api/v1/media/$id/info/", igHeaders())
+        val body = api("media/$id/info/")
         val item = (body["items"] as? JsonArray)?.firstOrNull()?.jsonObject
             ?: throw ReadProblem.NothingFound("This post has no photos or videos, or it was removed.", "no items; answer keys: ${body.keys.take(6)}")
         val media = InstagramParse.items(item)
@@ -73,16 +74,47 @@ class Instagram(private val http: SocialHttp) {
     }
 
     private fun story(link: IgLink.Story, url: String): Preview {
-        val userId = userId(link.username, url)
-        val reel = reels(userId) ?: throw ReadProblem.NothingFound("@${link.username} has no stories right now. Stories disappear after 24 hours.")
-        val items = InstagramParse.reelItems(reel)
-        if (items.isEmpty()) throw ReadProblem.NothingFound("@${link.username} has no stories right now.")
+        val tries = mutableListOf<String>()
+        // A story link with its number: ask for that story directly. Its answer also names the account.
+        var single: JsonObject? = null
+        if (link.storyId != null) try {
+            single = (api("media/${link.storyId}/info/")["items"] as? JsonArray)?.firstOrNull() as? JsonObject
+            if (single == null) tries += "story: no items"
+        } catch (e: ReadProblem) {
+            if (e is ReadProblem.Offline) throw e
+            tries += "story: " + (e.detail ?: e.message)
+        }
+        val owner = single?.obj("user")
+        val userId = (owner?.get("pk") as? JsonPrimitive)?.contentOrNull ?: owner?.str("pk_id") ?: owner?.str("id")
+            ?: try { userId(link.username, url) } catch (e: ReadProblem) {
+                if (e is ReadProblem.Offline) throw e
+                tries += (e.detail ?: e.message ?: "")
+                null
+            }
+        var reel: JsonObject? = null
+        if (userId != null) {
+            try { reel = reels(userId) } catch (e: ReadProblem) {
+                if (e is ReadProblem.Offline) throw e
+                tries += "stories: " + (e.detail ?: e.message)
+            }
+            if (reel == null) try {
+                // The older address for one account's stories.
+                reel = api("feed/user/$userId/story/").obj("reel")
+            } catch (e: ReadProblem) {
+                if (e is ReadProblem.Offline) throw e
+                tries += "user story: " + (e.detail ?: e.message)
+            }
+        }
+        val items = reel?.let { InstagramParse.reelItems(it) }?.takeIf { it.isNotEmpty() }
+            ?: single?.let { InstagramParse.items(it) }?.takeIf { it.isNotEmpty() }
+            ?: throw if (userId == null) ReadProblem.NothingFound("Fitch couldn't find the account @${link.username}.", tries.joinToString("\n"))
+            else ReadProblem.NothingFound("@${link.username} has no stories right now. Stories disappear after 24 hours.", tries.joinToString("\n").ifEmpty { null })
         val pre = link.storyId?.let { sid -> items.indexOfFirst { it.id == sid }.takeIf { it >= 0 }?.let { setOf(it) } } ?: items.indices.toSet()
         return Preview(
             url = url, site = Site.INSTAGRAM, title = "Stories from @${link.username}", author = "@${link.username}",
             thumbnail = items.first().thumb, durationSec = null, engine = EngineKind.DIRECT, items = items, preselected = pre,
             kindLine = "Stories · ${items.size} from the last 24h", usedSignIn = true,
-            privateAccount = reel.obj("user")?.bool("is_private") == true,
+            privateAccount = (reel?.obj("user") ?: owner)?.bool("is_private") == true,
         )
     }
 
@@ -100,7 +132,7 @@ class Instagram(private val http: SocialHttp) {
 
     private fun profilePhoto(username: String, url: String): Preview {
         val id = userId(username, "https://www.instagram.com/$username/")
-        val user = http.getJson("https://www.instagram.com/api/v1/users/$id/info/", igHeaders()).obj("user")
+        val user = api("users/$id/info/").obj("user")
             ?: throw ReadProblem.NothingFound("No profile photo found.")
         val pic = user.obj("hd_profile_pic_url_info")?.str("url") ?: user.str("profile_pic_url_hd") ?: user.str("profile_pic_url")
             ?: throw ReadProblem.NothingFound("No profile photo found.")
@@ -119,8 +151,7 @@ class Instagram(private val http: SocialHttp) {
     private fun userId(username: String, pageUrl: String): String {
         val tries = mutableListOf<String>()
         try {
-            http.getJson("https://www.instagram.com/api/v1/users/web_profile_info/?username=$username", igHeaders())
-                .obj("data")?.obj("user")?.str("id")?.let { return it }
+            api("users/web_profile_info/?username=$username").obj("data")?.obj("user")?.str("id")?.let { return it }
             tries += "1 profile info: no id"
         } catch (e: ReadProblem) {
             if (e is ReadProblem.Offline) throw e
@@ -133,6 +164,14 @@ class Instagram(private val http: SocialHttp) {
         } catch (e: ReadProblem) {
             tries += "2 page: " + (e.detail ?: e.message)
         }
+        val profile = "https://www.instagram.com/$username/"
+        if (pageUrl != profile) try {
+            val page = http.getText(profile, mapOf("Accept" to "text/html,application/xhtml+xml", "Sec-Fetch-Mode" to "navigate", "Sec-Fetch-Dest" to "document"))
+            InstagramParse.userIdFromPage(page, username)?.let { return it }
+            tries += "2b profile page: no account number in ${page.length} characters"
+        } catch (e: ReadProblem) {
+            tries += "2b profile page: " + (e.detail ?: e.message)
+        }
         try {
             val body = http.getJson("https://www.instagram.com/web/search/topsearch/?context=blended&query=$username", igHeaders())
             InstagramParse.userIdFromSearch(body, username)?.let { return it }
@@ -144,13 +183,37 @@ class Instagram(private val http: SocialHttp) {
     }
 
     private fun reels(reelId: String): JsonObject? {
-        val body = http.getJson("https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$reelId", igHeaders())
-        return InstagramParse.findReel(body, reelId)
+        return InstagramParse.findReel(api("feed/reels_media/?reel_ids=$reelId"), reelId)
+    }
+
+    /**
+     * One Instagram API call. Instagram sometimes refuses an address for one kind of browser, so it is tried
+     * up to three ways: the web address as a computer browser, as a phone browser, then the i.instagram.com address.
+     * The first answer that works is used; a sign-in problem is only reported when every way fails.
+     */
+    private fun api(path: String): JsonObject {
+        val ways = listOf(
+            "https://www.instagram.com/api/v1/$path" to DESKTOP_APP_ID,
+            "https://www.instagram.com/api/v1/$path" to MOBILE_APP_ID,
+            "https://i.instagram.com/api/v1/$path" to DESKTOP_APP_ID,
+        )
+        var first: ReadProblem? = null
+        for ((u, app) in ways) {
+            try {
+                return http.getJson(u, igHeaders(app))
+            } catch (e: ReadProblem) {
+                // No internet, or Instagram asked to slow down: trying again now won't help.
+                if (e is ReadProblem.Offline || e.detail?.startsWith("HTTP 429") == true) throw e
+                // "Not found" from the first way is a real answer for a removed post; still try once more as a phone.
+                if (first == null) first = e
+            }
+        }
+        throw first!!
     }
 
     /** The same headers yt-dlp sends; with more (like "Accept: application/json") Instagram answers with its web page. */
-    private fun igHeaders(): Map<String, String> = mapOf(
-        "X-IG-App-ID" to "936619743392459",
+    private fun igHeaders(appId: String = DESKTOP_APP_ID): Map<String, String> = mapOf(
+        "X-IG-App-ID" to appId,
         "X-ASBD-ID" to "359341",
         "X-IG-WWW-Claim" to "0",
         "Origin" to "https://www.instagram.com",
@@ -160,9 +223,14 @@ class Instagram(private val http: SocialHttp) {
     /** Looks up the signed-in user's name for the Accounts screen. */
     fun whoAmI(): String? = runCatching {
         val id = http.cookie("ds_user_id") ?: return null
-        val body = http.getJson("https://www.instagram.com/api/v1/users/$id/info/", igHeaders())
+        val body = api("users/$id/info/")
         body.obj("user")?.str("username")?.let { "@$it" }
     }.getOrNull()
+
+    private companion object {
+        const val DESKTOP_APP_ID = "936619743392459"
+        const val MOBILE_APP_ID = "1217981644879628"
+    }
 }
 
 /** The parts of the Instagram reader that only read JSON, kept apart so they can be tested. */
@@ -194,13 +262,63 @@ object InstagramParse {
         val isVideo = video != null && (m.int("media_type") == 2 || m.int("media_type") == null)
         val main = if (isVideo) video else image
         val url = main?.str("url") ?: return null
+        val variants = if (isVideo) videoVariants(m) else emptyList()
+        val top = variants.firstOrNull()
         return MediaItem(
-            url = url, isVideo = isVideo, thumb = image?.str("url"),
+            url = top?.url ?: url, isVideo = isVideo, thumb = image?.str("url"),
             width = main.int("width") ?: 0, height = main.int("height") ?: 0,
             durationSec = m.num("video_duration"), takenAt = m.long("taken_at"),
             id = (m["pk"] as? JsonPrimitive)?.contentOrNull ?: m.str("id")?.substringBefore('_'),
+            variants = variants,
         )
     }
+
+    /**
+     * Every quality of a video, best first. "video_versions" are single files with sound, but Instagram
+     * often gives only small ones there; the sharp ones (up to 1080p) are in "video_dash_manifest",
+     * as a video-only file plus a separate sound file, which Fitch joins after download (as yt-dlp does).
+     */
+    fun videoVariants(m: JsonObject): List<VideoVariant> {
+        val plain = (m["video_versions"] as? JsonArray)?.mapNotNull { it as? JsonObject }?.mapNotNull { v ->
+            val u = v.str("url")?.takeIf { it.startsWith("https://") } ?: return@mapNotNull null
+            VideoVariant(shortSide(v.int("width") ?: 0, v.int("height") ?: 0), u, null, m.str("video_codec")) to 0L
+        } ?: emptyList()
+        // Without a sound file, a DASH video would be silent: then only use it when the video has no sound anyway.
+        val dash = (m.str("video_dash_manifest")?.let { dash(it) } ?: emptyList())
+            .filter { it.audioUrl != null || m.bool("has_audio") == false }
+        // Larger first; at the same size a single file (no joining) wins unless the DASH one is clearly better.
+        return (dash.map { it to 1L } + plain).sortedWith(compareByDescending<Pair<VideoVariant, Long>> { it.first.height }.thenBy { it.second })
+            .map { it.first }.distinctBy { it.height }
+    }
+
+    /** Video-only H.264/H.265 files in a DASH manifest, each paired with the best AAC sound file. */
+    fun dash(xml: String): List<VideoVariant> {
+        data class Rep(val mime: String, val codecs: String, val w: Int, val h: Int, val bw: Long, val url: String)
+        val reps = Regex("""<Representation\b([^>]*)>(.*?)</Representation>""", RegexOption.DOT_MATCHES_ALL).findAll(xml).mapNotNull { r ->
+            val attrs = r.groupValues[1]
+            fun a(name: String) = Regex("""\b$name="([^"]*)"""").find(attrs)?.groupValues?.get(1)
+            val url = Regex("""<BaseURL[^>]*>([^<]+)</BaseURL>""").find(r.groupValues[2])?.groupValues?.get(1)?.let(::xmlDecode)?.trim()
+                ?.takeIf { it.startsWith("https://") } ?: return@mapNotNull null
+            Rep(a("mimeType") ?: "", (a("codecs") ?: "").lowercase(), a("width")?.toIntOrNull() ?: 0, a("height")?.toIntOrNull() ?: 0, a("bandwidth")?.toLongOrNull() ?: 0, url)
+        }.toList()
+        // The adaptation set may hold the type instead of each representation.
+        val audio = reps.filter { (it.mime.startsWith("audio") || it.codecs.startsWith("mp4a")) && it.codecs.let { c -> c.isEmpty() || c.startsWith("mp4a") } }
+            .maxByOrNull { it.bw }?.url ?: audioFromSets(xml)
+        val videos = reps.filter { it.h > 0 && it.codecs.let { c -> c.startsWith("avc") || c.startsWith("hev") || c.startsWith("hvc") } }
+        return videos.sortedWith(compareByDescending<Rep> { shortSide(it.w, it.h) }.thenByDescending { it.codecs.startsWith("avc") }.thenByDescending { it.bw })
+            .map { VideoVariant(shortSide(it.w, it.h), it.url, audio, it.codecs) }
+    }
+
+    /** The first sound file of an audio set, when its representations don't say they are audio. */
+    private fun audioFromSets(xml: String): String? {
+        val set = Regex("""<AdaptationSet\b[^>]*(?:contentType="audio"|mimeType="audio/mp4")[^>]*>(.*?)</AdaptationSet>""", RegexOption.DOT_MATCHES_ALL)
+            .find(xml)?.groupValues?.get(1) ?: return null
+        return Regex("""<BaseURL[^>]*>([^<]+)</BaseURL>""").find(set)?.groupValues?.get(1)?.let(::xmlDecode)?.trim()?.takeIf { it.startsWith("https://") }
+    }
+
+    private fun shortSide(w: Int, h: Int) = if (w in 1 until h) w else h
+
+    private fun xmlDecode(s: String) = s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#39;", "'")
 
     private fun bestOf(arr: JsonArray?): JsonObject? = arr?.mapNotNull { it as? JsonObject }?.maxByOrNull { (it.int("width") ?: 0) * (it.int("height") ?: 0) }
 

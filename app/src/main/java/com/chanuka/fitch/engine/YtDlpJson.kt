@@ -46,22 +46,40 @@ object YtDlpJson {
 
         val audioOnly = formats.filter { it.str("vcodec") == "none" && it.str("acodec").let { a -> a != null && a != "none" } }
         val bestAudioSize = audioOnly.mapNotNull { sizeOf(it, duration) }.maxOrNull() ?: 0L
-        val videos = formats.filter { (it.int("height") ?: 0) > 0 && it.str("vcodec") != "none" }
+        val videos = formats.filter { (it.int("height") ?: 0) > 0 && it.str("vcodec") != "none" && it.str("ext") != "mhtml" }
+        val bestAac = audioOnly.filter { isAac(it) }.maxByOrNull { it.num("abr") ?: it.num("tbr") ?: 0.0 }
+        val bestOpus = audioOnly.filter { isWebmAudio(it) }.maxByOrNull { it.num("abr") ?: it.num("tbr") ?: 0.0 }
 
         val byHeight = linkedMapOf<Int, VideoOption>()
         for (h in standard) {
-            val fits = videos.filter { bucket(it.int("height")!!) == h }
+            val fits = videos.filter { bucket(quality(it)) == h }
             if (fits.isEmpty()) continue
             val best = fits.maxBy { (it.num("tbr") ?: 0.0) }
-            val hasOwnAudio = best.str("acodec").let { it != null && it != "none" }
-            val size = sizeOf(best, duration)?.let { if (hasOwnAudio) it else it + bestAudioSize }
-            val codec = codecName(best.str("vcodec"))
-            byHeight[h] = VideoOption(h, size, detail = codec)
+            // The exact files for this quality, for MP4 (H.264/H.265 + AAC) and for WEBM (VP9 + Opus),
+            // so the download is the quality you picked (no guessing later).
+            val mp4 = pick(fits, bestAac) { isMp4Video(it) }
+            val webm = pick(fits, bestOpus) { isWebmVideo(it) }
+            val chosen = mp4 ?: webm
+            val video = chosen?.first ?: best
+            val audio = chosen?.second
+            val hasOwnAudio = video.str("acodec").let { it != null && it != "none" }
+            val size = sizeOf(video, duration)?.let { v -> if (hasOwnAudio) v else v + (audio?.let { sizeOf(it, duration) } ?: bestAudioSize) }
+            byHeight[h] = VideoOption(h, size, detail = codecName(video.str("vcodec")), mp4 = (mp4 ?: webm)?.let(::selector), webm = (webm ?: mp4)?.let(::selector))
         }
-        // Some sites give one file with no height info: still offer it as "Best".
-        if (byHeight.isEmpty() && (entry.str("vcodec").let { it != null && it != "none" } || entry.int("height") != null)) {
-            val h = entry.int("height") ?: 0
-            byHeight[h] = VideoOption(h, sizeOf(entry, duration), detail = codecName(entry.str("vcodec")))
+        // Qualities that can't be saved as one file (like VP9 video with only AAC sound) are left out when others can.
+        val reachable = byHeight.filterValues { it.mp4 != null }
+        if (reachable.isNotEmpty() && reachable.size < byHeight.size) byHeight.keys.retainAll(reachable.keys)
+        // Some sites (Facebook's "hd"/"sd" files) give videos with no size info: still offer the best one as "Best".
+        if (byHeight.isEmpty() || reachable.isEmpty() && formats.any { it.str("vcodec") != "none" && it.int("height") == null && it.str("url") != null }) {
+            byHeight.clear()
+            val plain = formats.filter { it.str("vcodec") != "none" && it.str("ext") != "mhtml" && it.str("url") != null }
+            // yt-dlp lists formats from worst to best.
+            val best = plain.lastOrNull { it.str("acodec").let { a -> a == null || a != "none" } } ?: plain.lastOrNull()
+            if (best != null || entry.str("vcodec").let { it != null && it != "none" } || entry.int("height") != null) {
+                val h = best?.let { quality(it) }?.takeIf { it > 0 } ?: 0
+                val id = best?.str("format_id")
+                byHeight[h] = VideoOption(h, best?.let { sizeOf(it, duration) } ?: sizeOf(entry, duration), detail = codecName(best?.str("vcodec") ?: entry.str("vcodec")), mp4 = id, webm = id)
+            }
         }
         val hasAudio = audioOnly.isNotEmpty() || formats.any { it.str("acodec").let { a -> a != null && a != "none" } } ||
             entry.str("acodec").let { it != null && it != "none" }
@@ -91,7 +109,7 @@ object YtDlpJson {
 
     /**
      * Every photo and video in a post. yt-dlp lists a photo's full-size picture as its biggest
-     * "thumbnail", and a video's file in "formats" (one that already has sound is preferred).
+     * "thumbnail", and a video's files in "formats" (every quality is kept, best first).
      */
     fun mediaItems(root: JsonObject): List<MediaItem> {
         val entries = (root["entries"] as? JsonArray)?.mapNotNull { it as? JsonObject }?.takeIf { it.isNotEmpty() } ?: listOf(root)
@@ -100,14 +118,15 @@ object YtDlpJson {
                 ?.filter { it.str("url")?.startsWith("https://") == true }
                 ?.maxByOrNull { (it.int("width") ?: 0) * (it.int("height") ?: 0) }
             val thumbUrl = thumb?.str("url") ?: e.str("thumbnail")
-            val formats = (e["formats"] as? JsonArray)?.mapNotNull { it as? JsonObject }
-                ?.filter { it.str("url")?.startsWith("https://") == true && it.str("vcodec") != "none" && it.str("ext") != "mhtml" && it.str("protocol").let { p -> p == null || p.startsWith("http") } }
-                ?: emptyList()
-            val video = formats.filter { it.str("acodec") != "none" }.maxByOrNull { (it.int("height") ?: 0) * 10000 + (it.int("width") ?: 0) }
-                ?: formats.maxByOrNull { it.int("height") ?: 0 }
+            val formats = (e["formats"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
+            val variants = videoVariants(formats)
+            val best = variants.firstOrNull()
             when {
-                video != null -> MediaItem(url = video.str("url")!!, isVideo = true, thumb = thumbUrl, width = video.int("width") ?: 0, height = video.int("height") ?: 0,
-                    durationSec = e.num("duration"), takenAt = e.long("timestamp"), id = e.str("id"))
+                best != null -> {
+                    val f = formats.firstOrNull { it.str("url") == best.url }
+                    MediaItem(url = best.url, isVideo = true, thumb = thumbUrl, width = f?.int("width") ?: 0, height = f?.int("height") ?: 0,
+                        durationSec = e.num("duration"), takenAt = e.long("timestamp"), id = e.str("id"), variants = variants)
+                }
                 thumbUrl != null && thumbUrl.startsWith("https://") -> MediaItem(url = thumbUrl, isVideo = false, thumb = thumbUrl,
                     width = thumb?.int("width") ?: 0, height = thumb?.int("height") ?: 0, takenAt = e.long("timestamp"), id = e.str("id"))
                 else -> null
@@ -115,7 +134,66 @@ object YtDlpJson {
         }
     }
 
+    /**
+     * Every quality of one video, best first: files that already have sound, and (sharper, on Instagram and
+     * Facebook) video-only files paired with the best AAC sound, joined after download. One per quality.
+     */
+    fun videoVariants(formats: List<JsonObject>): List<VideoVariant> {
+        val direct = formats.filter {
+            it.str("url")?.startsWith("https://") == true && it.str("ext") != "mhtml" &&
+                it.str("protocol").let { p -> p == null || p == "https" || p == "http" || p == "http_dash_segments" } &&
+                ((it["fragments"] as? JsonArray)?.size ?: 0) <= 1
+        }
+        val audio = direct.filter { it.str("vcodec") == "none" && it.str("acodec").let { a -> a != null && a != "none" } && isAac(it) }
+            .maxByOrNull { it.num("abr") ?: it.num("tbr") ?: 0.0 }
+        val out = mutableListOf<Pair<VideoVariant, Double>>()
+        for (f in direct) {
+            if (f.str("vcodec") == "none") continue
+            val withSound = f.str("acodec") != "none"
+            val q = quality(f)
+            val codec = f.str("vcodec")
+            if (withSound) out += VideoVariant(q, f.str("url")!!, null, codec) to (f.num("tbr") ?: 0.0) + 0.5
+            else if (audio != null && isMp4Video(f)) out += VideoVariant(q, f.str("url")!!, audio.str("url"), codec) to (f.num("tbr") ?: 0.0)
+        }
+        return out.sortedWith(compareByDescending<Pair<VideoVariant, Double>> { it.first.height }.thenByDescending { it.second })
+            .map { it.first }.distinctBy { bucket(it.height) }
+    }
+
     private fun bucket(h: Int): Int = standard.firstOrNull { h >= it - 8 } ?: 144
+
+    /** The short side: a tall 1080×1920 reel is 1080p, like on the site itself. */
+    internal fun quality(f: JsonObject): Int {
+        val h = f.int("height") ?: 0
+        val w = f.int("width") ?: 0
+        return if (w in 1 until h) w else h
+    }
+
+    /** The best video in [fits] that [ok] accepts, with [audio] when the video has no sound of its own. */
+    private fun pick(fits: List<JsonObject>, audio: JsonObject?, ok: (JsonObject) -> Boolean): Pair<JsonObject, JsonObject?>? {
+        val v = fits.filter(ok).maxByOrNull { (if (it.str("vcodec")?.startsWith("avc") == true) 1_000_000.0 else 0.0) + (it.num("tbr") ?: 0.0) } ?: return null
+        val own = v.str("acodec").let { it != null && it != "none" }
+        if (own) return v to null
+        return if (audio != null) v to audio else null
+    }
+
+    private fun selector(p: Pair<JsonObject, JsonObject?>): String? {
+        val v = p.first.str("format_id") ?: return null
+        val a = p.second?.let { it.str("format_id") ?: return null }
+        return if (a != null) "$v+$a" else v
+    }
+
+    private fun isMp4Video(f: JsonObject): Boolean {
+        val c = f.str("vcodec")?.lowercase() ?: return f.str("ext") == "mp4"
+        return c.startsWith("avc") || c.startsWith("h264") || c.startsWith("hev") || c.startsWith("hvc") || c.startsWith("h265")
+    }
+
+    private fun isWebmVideo(f: JsonObject): Boolean {
+        val c = f.str("vcodec")?.lowercase() ?: return f.str("ext") == "webm"
+        return c.startsWith("vp9") || c.startsWith("vp09") || c.startsWith("vp8")
+    }
+
+    private fun isAac(f: JsonObject) = f.str("ext") == "m4a" || f.str("acodec")?.startsWith("mp4a") == true || f.str("acodec") == "aac"
+    private fun isWebmAudio(f: JsonObject) = f.str("acodec").let { it == "opus" || it == "vorbis" }
 
     internal fun sizeOf(f: JsonObject, duration: Double?): Long? =
         f.long("filesize") ?: f.long("filesize_approx") ?: run {

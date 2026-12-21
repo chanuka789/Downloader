@@ -31,13 +31,16 @@ object Formats {
             o += "-f" to if (r.audioFormat == "OPUS") "ba[acodec=opus]/ba[ext=webm]/ba/b" else "ba[ext=m4a]/ba[acodec^=mp4a]/ba/b"
         } else {
             val h = r.height
-            val lim = if (h > 0) "[height<=$h]" else ""
-            o += "-f" to if (r.container == "WEBM") {
-                "bv*$lim[ext=webm]+ba[ext=webm]/b$lim[ext=webm]/bv*$lim[vcodec^=avc1]+ba[ext=m4a]/b$lim/b"
+            // No [height<=…] filter here: "height" is the long side of a tall video (a 1080×1920 reel has height 1920),
+            // so it threw away the real 1080p and kept a small file. "-S res:h" sorts by the short side instead.
+            val general = if (r.container == "WEBM") {
+                "bv*[ext=webm]+ba[ext=webm]/b[ext=webm]/bv*[vcodec^=avc1]+ba[ext=m4a]/bv*[vcodec~='^(hev|hvc)']+ba[ext=m4a]/b"
             } else {
-                // MP4 needs H.264 + AAC. YouTube has no H.264 above 1080p, so higher qualities come as WEBM (VP9 + Opus).
-                "bv*$lim[vcodec^=avc1]+ba[ext=m4a]/b$lim[ext=mp4]/bv*$lim[ext=webm]+ba[ext=webm]/b$lim/b"
+                // MP4 needs H.264 (or H.265) + AAC. YouTube has no H.264 above 1080p, so higher qualities come as WEBM (VP9 + Opus).
+                "bv*[vcodec^=avc1]+ba[ext=m4a]/bv*[vcodec~='^(hev|hvc)']+ba[ext=m4a]/b[ext=mp4]/bv*[ext=webm]+ba[ext=webm]/b"
             }
+            // The exact format picked in the popup comes first, so the saved file is the quality you chose.
+            o += "-f" to (r.formatId?.takeIf { it.isNotBlank() }?.let { "$it/$general" } ?: general)
             o += "-S" to (if (h > 0) "res:$h" else "res")
         }
         return o

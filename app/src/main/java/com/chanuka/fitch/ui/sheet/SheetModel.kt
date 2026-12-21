@@ -125,7 +125,8 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
         val c = s.remembered(p.site) ?: s.defaults.normal()
         rememberChoice = s.remembered(p.site) != null
         selected = p.preselected
-        if (p.engine == EngineKind.DIRECT) { mode = Mode.PHOTO; return }
+        // Photos and videos from direct links: the best quality, unless you pick another one.
+        if (p.engine == EngineKind.DIRECT) { mode = Mode.PHOTO; height = directQualities(p).firstOrNull() ?: 0; return }
         mode = if (p.videoOptions.isEmpty() || c.mode == "AUDIO") Mode.AUDIO else Mode.VIDEO
         // The saved height, or the nearest lower one this video has.
         height = p.videoOptions.firstOrNull { it.height <= c.height }?.height ?: p.videoOptions.lastOrNull()?.height ?: 0
@@ -166,7 +167,8 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
         p.engine == EngineKind.DIRECT -> {
             val items = selected.mapNotNull { p.items.getOrNull(it) }
             val ph = items.count { !it.isVideo }; val vi = items.size - ph
-            listOfNotNull(ph.takeIf { it > 0 }?.let { "$it photo" + if (it > 1) "s" else "" }, vi.takeIf { it > 0 }?.let { "$it video" + if (it > 1) "s" else "" }).joinToString(", ")
+            val q = if (vi > 0 && height > 0 && directQualities(p).isNotEmpty()) " · ${height}p" else ""
+            listOfNotNull(ph.takeIf { it > 0 }?.let { "$it photo" + if (it > 1) "s" else "" }, vi.takeIf { it > 0 }?.let { "$it video" + (if (it > 1) "s" else "") + q }).joinToString(", ")
         }
         mode == Mode.AUDIO -> audioFormat + (p.audioOptions.firstOrNull { it.format == audioFormat }?.kbps?.let { " · $it kbps" } ?: "")
         else -> "${if (height > 0) "${height}p" else "Best"} · $container"
@@ -177,12 +179,14 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
         val req = if (p.engine == EngineKind.DIRECT) {
             val items = selected.sorted().mapNotNull { p.items.getOrNull(it) }
             if (items.isEmpty()) return
-            DownloadRequest(url = p.url, site = p.site, title = p.title, thumbnail = p.thumbnail, engine = "DIRECT", items = items, author = p.author)
+            DownloadRequest(url = p.url, site = p.site, title = p.title, thumbnail = p.thumbnail, engine = "DIRECT", items = items, author = p.author, height = height)
         } else {
             DownloadRequest(
                 url = p.url, site = p.site, title = p.title, thumbnail = p.thumbnail, engine = "YTDLP",
                 mode = if (mode == Mode.AUDIO) "AUDIO" else "VIDEO", height = height, container = container,
                 audioFormat = audioFormat, bitrate = bitrate, author = p.author, useSignIn = p.usedSignIn, infoJson = p.infoJson, turbo = repo.prefs.settings.value.turboNow,
+                // The exact files for the quality you picked, so the saved video is that quality.
+                formatId = if (mode == Mode.AUDIO) null else p.videoOptions.firstOrNull { it.height == height }?.let { if (container == "WEBM") it.webm else it.mp4 },
             )
         }
         if (p.engine == EngineKind.YTDLP) {
@@ -197,6 +201,13 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
             val id = repo.start(req, summary)
             phase = Phase.Downloading(id, auto)
         }
+    }
+
+    /** The video qualities of the selected direct-link videos (short side, best first); empty when there is no choice. */
+    fun directQualities(p: Preview, only: Set<Int>? = null): List<Int> {
+        val videos = p.items.filterIndexed { i, it -> it.isVideo && (only == null || i in only) }
+        val all = videos.flatMap { v -> v.variants.map { it.height } }.filter { it > 0 }.distinct().sortedDescending()
+        return if (all.size > 1) all.take(6) else emptyList()
     }
 
     fun sizeLine(p: Preview): String = when {

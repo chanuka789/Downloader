@@ -2,9 +2,16 @@ package com.chanuka.fitch.engine
 
 import kotlinx.serialization.Serializable
 
-/** One quality you can pick for a video, with its estimated file size. */
+/**
+ * One quality you can pick for a video, with its estimated file size. [height] is the short side
+ * (a 1080×1920 reel is "1080p"). [mp4] and [webm] are the exact yt-dlp formats for this quality.
+ */
 @Serializable
-data class VideoOption(val height: Int, val sizeBytes: Long?, val detail: String)
+data class VideoOption(val height: Int, val sizeBytes: Long?, val detail: String, val mp4: String? = null, val webm: String? = null)
+
+/** One quality of a direct video: [audioUrl] is set when the sound is a separate file (DASH). [height] is the short side. */
+@Serializable
+data class VideoVariant(val height: Int, val url: String, val audioUrl: String? = null, val codec: String? = null)
 
 /** One audio choice: the site's own file in this format (nothing is re-encoded). */
 @Serializable
@@ -21,7 +28,16 @@ data class MediaItem(
     val durationSec: Double? = null,
     val takenAt: Long? = null,
     val id: String? = null,
+    /** Every quality of a video, best first. Empty for photos and single-quality videos. */
+    val variants: List<VideoVariant> = emptyList(),
 )
+
+/** The variant of [item] for a chosen quality: the best one no bigger than [height] (0 = best). */
+fun MediaItem.variantFor(height: Int): VideoVariant? {
+    if (variants.isEmpty()) return null
+    if (height <= 0) return variants.first()
+    return variants.firstOrNull { it.height <= height + 8 } ?: variants.last()
+}
 
 enum class EngineKind { YTDLP, DIRECT }
 
@@ -67,6 +83,8 @@ data class DownloadRequest(
     val useSignIn: Boolean = false,
     val infoJson: String? = null,
     val turbo: Boolean = true,
+    /** The exact yt-dlp format picked in the popup (like "137+140"); the general rule is the fallback. */
+    val formatId: String? = null,
 )
 
 /** Why a link couldn't be read, in words for the popup. */

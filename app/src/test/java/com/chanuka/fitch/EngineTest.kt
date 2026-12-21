@@ -60,7 +60,9 @@ class EngineTest {
     @Test fun videoOptionsWithoutFfmpeg() {
         val r = DownloadRequest(url = "u", site = Site.YOUTUBE, title = "t", engine = "YTDLP", height = 720, container = "MP4")
         val o = Formats.options(r, "/out", "/c.txt", "UA").toMap()
-        assertTrue(o["-f"]!!.startsWith("bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]"))
+        // No height filter (it broke tall videos): the short side is sorted with -S res.
+        assertTrue(o["-f"]!!.startsWith("bv*[vcodec^=avc1]+ba[ext=m4a]"))
+        assertFalse(o["-f"]!!.contains("height<="))
         assertTrue(o["-f"]!!.contains("[ext=webm]+ba[ext=webm]"))
         assertEquals("res:720", o["-S"])
         assertEquals("never", o["--fixup"])
@@ -68,6 +70,51 @@ class EngineTest {
         assertFalse(o.containsKey("--embed-metadata"))
         assertEquals("/c.txt", o["--cookies"])
         assertEquals("User-Agent:UA", o["--add-header"])
+        // The exact format picked in the popup comes first.
+        val exact = Formats.options(r.copy(formatId = "136+140"), "/out", null, null).toMap()["-f"]!!
+        assertTrue(exact.startsWith("136+140/bv*[vcodec^=avc1]"))
+    }
+
+    @Test fun tallReelQualityIsTheShortSide() {
+        val j = """{"id":"r","title":"Reel","duration":30,"formats":[
+          {"format_id":"dash-a","ext":"m4a","vcodec":"none","acodec":"mp4a.40.5","tbr":64},
+          {"format_id":"dash-540","ext":"mp4","vcodec":"avc1.4d401e","acodec":"none","width":540,"height":960,"tbr":600},
+          {"format_id":"dash-1080","ext":"mp4","vcodec":"avc1.64001f","acodec":"none","width":1080,"height":1920,"tbr":3000},
+          {"format_id":"dash-720","ext":"mp4","vcodec":"avc1.4d401f","acodec":"none","width":720,"height":1280,"tbr":1500},
+          {"format_id":"8","ext":"mp4","vcodec":"avc1","acodec":"mp4a","width":480,"height":854,"tbr":800,"url":"https://cdn/p.mp4"}
+        ]}"""
+        val p = YtDlpJson.parse(j, "https://www.facebook.com/reel/1", Site.FACEBOOK)
+        // A 1080×1920 reel is 1080p (not "1440p"), and each choice names its exact files.
+        // 540p and 480p share the 480p choice.
+        assertEquals(listOf(1080, 720, 480), p.videoOptions.map { it.height })
+        assertEquals("dash-1080+dash-a", p.videoOptions[0].mp4)
+        assertEquals("dash-1080+dash-a", p.videoOptions[0].webm)
+        assertEquals("8", p.videoOptions[2].mp4)
+    }
+
+    @Test fun webmAboveMp4Qualities() {
+        val p = YtDlpJson.parse(
+            """{"id":"x","title":"t","duration":10,"formats":[
+              {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","tbr":129},
+              {"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus","tbr":130},
+              {"format_id":"137","ext":"mp4","vcodec":"avc1.640028","acodec":"none","width":1920,"height":1080,"tbr":4500},
+              {"format_id":"248","ext":"webm","vcodec":"vp9","acodec":"none","width":1920,"height":1080,"tbr":3000},
+              {"format_id":"271","ext":"webm","vcodec":"vp9","acodec":"none","width":2560,"height":1440,"tbr":9000}]}""",
+            "u", Site.YOUTUBE,
+        )
+        assertEquals("271+251", p.videoOptions[0].mp4) // no MP4 at 1440p: saved as WEBM
+        assertEquals("VP9", p.videoOptions[0].detail)
+        assertEquals("137+140", p.videoOptions[1].mp4)
+        assertEquals("248+251", p.videoOptions[1].webm)
+    }
+
+    @Test fun facebookHdWithoutHeightIsBest() {
+        val p = YtDlpJson.parse(
+            """{"id":"f","title":"t","formats":[{"format_id":"sd","url":"https://v/sd.mp4","ext":"mp4"},{"format_id":"hd","url":"https://v/hd.mp4","ext":"mp4"}]}""",
+            "u", Site.FACEBOOK,
+        )
+        assertEquals(1, p.videoOptions.size)
+        assertEquals("hd", p.videoOptions[0].mp4)
     }
 
     @Test fun audioOptionsWithoutFfmpeg() {
