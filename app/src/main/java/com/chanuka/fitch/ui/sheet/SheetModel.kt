@@ -76,7 +76,8 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
                 showProblem(e)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Anything else, errors included: show it in the popup instead of closing the app.
                 if (phase is Phase.Downloading) return@launch
                 phase = Phase.Problem("Couldn't read this link", e.message ?: "Something went wrong. Try again.", detail = e.javaClass.simpleName)
             }

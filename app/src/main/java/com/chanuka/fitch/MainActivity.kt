@@ -44,14 +44,22 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         locked.value = lockOn() && canLock(this)
         openPage.value = intent?.getStringExtra(OPEN)
-        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            notify.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        if (!locked.value) askNotifications()
         setContent {
             FitchTheme {
                 if (locked.value) LockScreen(onUnlock = ::unlock)
                 else FitchApp(openPage.value, onOpened = { openPage.value = null }, onSecure = ::secure)
             }
+        }
+    }
+
+    /** Asked when Fitch is open and unlocked, so it never cancels the fingerprint prompt. */
+    private var askedNotifications = false
+    private fun askNotifications() {
+        if (askedNotifications) return
+        askedNotifications = true
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notify.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -86,6 +94,7 @@ class MainActivity : FragmentActivity() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 prompting = false
                 locked.value = false
+                askNotifications()
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {

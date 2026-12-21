@@ -107,7 +107,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         } catch (e: CancellationException) {
             dao.setStatus(id, Status.CANCELED.name, null)
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             val now = dao.get(id)
             if (now?.state == Status.CANCELED) return Result.success()
             val why = when (e) {

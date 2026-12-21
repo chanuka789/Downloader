@@ -39,9 +39,11 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
                 runCatching { com.yausername.aria2c.Aria2c.getInstance().init(context) }
                 started = true
                 _state.value = EngineState.Ready(runCatching { YoutubeDL.getInstance().version(context) }.getOrNull())
-            } catch (e: Exception) {
-                _state.value = EngineState.Failed(e.message ?: "The download engine could not start.")
-                throw ReadProblem.Failed("The download engine could not start. Restart Fitch and try again.")
+            } catch (e: Throwable) {
+                // Errors too (not only exceptions): a broken engine must show a message, never close the app.
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _state.value = EngineState.Failed(e.message ?: e.javaClass.simpleName)
+                throw ReadProblem.Failed("The download engine could not start. Restart Fitch and try again.", "${e.javaClass.simpleName}: ${e.message}")
             }
         }
     }
