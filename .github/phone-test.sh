@@ -12,6 +12,10 @@ adb install -r "$APK" || exit 1
 adb shell pm grant com.chanuka.fitch android.permission.POST_NOTIFICATIONS 2>/dev/null
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
+# The emulator's own apps (its home screen) sometimes freeze and cover the screen with a message.
+# Fitch's own crashes and freezes are still found, in the logs below.
+adb shell settings put global hide_error_dialogs 1
+adb logcat -c
 shot() { sleep "${2:-2}"; adb exec-out screencap -p > "shots/$1.png"; }
 ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml 2>/dev/null; }
 tap() { # taps the middle of the element with this text
@@ -33,9 +37,10 @@ adb shell input keyevent BACK
 adb shell input keyevent BACK
 # A whole download: share a video file, save it, find it in the gallery.
 adb shell am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/app/src/androidTest/assets/h264.mp4" -n com.chanuka.fitch/.share.ShareActivity
-for _ in $(seq 1 20); do ui | grep -q 'text="Download' && break; sleep 2; done
+# "Download" appears once the link is read ("Download now" is there before that).
+for _ in $(seq 1 45); do ui | grep -q 'text="Download"' && break; sleep 2; done
 shot ready 1
-b=$(ui | grep -o 'text="Download[^"]*"' | tail -1 | sed 's/text="//;s/"$//'); echo "button: $b"; tap "$b"
+tap Download || { echo "::error::The link was not read"; fail=1; }
 sleep 5
 adb shell am start -W -n com.chanuka.fitch/.MainActivity
 tap Downloads
@@ -47,5 +52,6 @@ adb shell am start -W -a android.intent.action.SEND -t text/plain --es android.i
 shot youtube 25
 if ui | grep -q "Quality"; then tap "Download" >/dev/null || adb shell input swipe 500 1500 500 600; shot youtube2 3; fi
 adb logcat -b crash -d > shots/crash.txt
+adb logcat -d | grep "ANR in com.chanuka.fitch" >> shots/crash.txt
 if grep -q "com.chanuka.fitch" shots/crash.txt; then echo "::error::Fitch crashed"; cat shots/crash.txt; fail=1; fi
 exit $fail
