@@ -120,6 +120,7 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
         val req = if (info != null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(r.url)
         if (info == null) YtDlpArgs.youtube(r.site, fast = false, dashy = !r.turbo)?.let { req.addOption("--extractor-args", it) }
         Formats.options(r, outDir.absolutePath, cookieFile?.absolutePath, userAgent, info?.absolutePath, cacheDir).forEach { (k, v) -> if (v == null) req.addOption(k) else req.addOption(k, v) }
+        req.addCommands(YtDlpArgs.NO_FFMPEG)
         try {
             val scope = this
             YoutubeDL.getInstance().execute(req, processId) { progress, eta, line ->

@@ -287,6 +287,16 @@ class FastReadTest {
         assertEquals(0, o.filter { it.height == 0 }.heightFor(1080))
     }
 
+    @Test fun noFfmpegComesAfterTheLibrarysOwnLocation() {
+        // Same order as youtubedl-android: our options, its own "--ffmpeg-location", then our commands.
+        val req = com.yausername.youtubedl_android.YoutubeDLRequest("https://e.x/v")
+        req.addCommands(com.chanuka.fitch.engine.YtDlpArgs.NO_FFMPEG)
+        req.addOption("--ffmpeg-location", "/lib/libffmpeg.so")
+        val cmd = req.buildCommand()
+        assertEquals("", cmd[cmd.lastIndexOf("--ffmpeg-location") + 1])
+        assertEquals("https://e.x/v", cmd.last())
+    }
+
     @Test fun resamplerKeepsLengthAndChannels() {
         val r = com.chanuka.fitch.storage.Resampler(44_100, 48_000, 2)
         var outFrames = 0
