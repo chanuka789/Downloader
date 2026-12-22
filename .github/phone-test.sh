@@ -3,6 +3,7 @@
 set -uo pipefail
 mkdir -p shots
 fail=0
+adb shell settings put global hide_error_dialogs 1
 ./gradlew --no-daemon connectedDebugAndroidTest || fail=1
 adb uninstall com.chanuka.fitch >/dev/null 2>&1
 
@@ -16,8 +17,18 @@ adb shell settings put global transition_animation_scale 0
 # Fitch's own crashes and freezes are still found, in the logs below.
 adb shell settings put global hide_error_dialogs 1
 adb logcat -c
-shot() { sleep "${2:-2}"; adb exec-out screencap -p > "shots/$1.png"; }
-ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml 2>/dev/null; }
+shot() { ui >/dev/null; sleep "${2:-2}"; adb exec-out screencap -p > "shots/$1.png"; }
+dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml 2>/dev/null; }
+# What is on the screen. A "… isn't responding" message about another app (the emulator's home screen) is closed first;
+# one about Fitch stays and fails the test.
+ui() {
+  local x; x=$(dump)
+  if grep -q "isn.*t responding" <<< "$x" && ! grep -q "Fitch isn.*t responding" <<< "$x"; then
+    local b; b=$(grep -o 'text="Close app"[^>]*bounds="[^"]*"' <<< "$x" | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | tr '[],' '   ')
+    read -r x1 y1 x2 y2 <<< "$b"; [ -n "$x1" ] && adb shell input tap $(((x1+x2)/2)) $(((y1+y2)/2)); sleep 2; x=$(dump)
+  fi
+  echo "$x"
+}
 tap() { # taps the middle of the element with this text
   local b; b=$(ui | grep -o "text=\"$1\"[^>]*bounds=\"[^\"]*\"" | head -1 | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | tr '[],' '   ')
   [ -n "$b" ] || { echo "not on screen: $1"; return 1; }
