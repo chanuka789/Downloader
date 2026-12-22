@@ -4,6 +4,7 @@ import com.chanuka.fitch.engine.ReadProblem
 import com.chanuka.fitch.engine.Site
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -26,12 +27,17 @@ class SocialHttp(
 
     fun getText(url: String, headers: Map<String, String> = emptyMap()): String = send(url, headers)
 
-    private fun send(url: String, headers: Map<String, String>): String {
+    /** Sends a form, the way the site's own pages ask for data. */
+    fun postForm(url: String, form: Map<String, String>, headers: Map<String, String>): JsonObject =
+        parseJson(send(url, headers, FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()), url)
+
+    private fun send(url: String, headers: Map<String, String>, form: FormBody? = null): String {
         val host = url.toHttpHost()
         require(url.startsWith("https://") && (host == allowedHost || host.endsWith(".$allowedHost"))) { "Wrong address" }
         val req = Request.Builder().url(url).header("User-Agent", userAgent).header("Accept-Language", "en-US,en;q=0.9")
             .apply { if (cookies != null) header("Cookie", cookies) }
             .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .apply { if (form != null) post(form) }
             .build()
         try {
             client.newCall(req).execute().use { res ->

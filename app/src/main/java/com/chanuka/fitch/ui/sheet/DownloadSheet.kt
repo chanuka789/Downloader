@@ -164,6 +164,21 @@ private fun ColumnScope.Reading(model: SheetModel, peek: com.chanuka.fitch.engin
     }
 }
 
+/** "Show details": the technical text, hidden until asked for. */
+@Composable
+private fun Details(detail: String?) {
+    if (detail.isNullOrBlank()) return
+    val c = LocalTallyColors.current
+    var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    LinkText(if (open) "Hide details" else "Show details", { open = !open }, Modifier.padding(top = 2.dp))
+    if (open) androidx.compose.foundation.text.selection.SelectionContainer {
+        Text(
+            detail, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 11.sp),
+            color = c.soft, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.track).padding(8.dp),
+        )
+    }
+}
+
 @Composable
 private fun Problem(p: Phase.Problem, onClose: () -> Unit, onSignIn: (com.chanuka.fitch.engine.Site) -> Unit, onRetry: () -> Unit) {
     val c = LocalTallyColors.current
@@ -174,16 +189,7 @@ private fun Problem(p: Phase.Problem, onClose: () -> Unit, onSignIn: (com.chanuk
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(p.title, style = MaterialTheme.typography.titleMedium, color = c.ink)
             Text(p.text, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp), color = c.soft)
-            if (!p.detail.isNullOrBlank()) {
-                var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-                LinkText(if (open) "Hide details" else "Show details", { open = !open }, Modifier.padding(top = 2.dp))
-                if (open) androidx.compose.foundation.text.selection.SelectionContainer {
-                    Text(
-                        p.detail, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 11.sp),
-                        color = c.soft, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.track).padding(8.dp),
-                    )
-                }
-            }
+            Details(p.detail)
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -271,6 +277,12 @@ private fun ColumnScope.ItemsPicker(model: SheetModel, p: Preview) {
     }
     Grid(items.indices.toList(), columns = if (story) 4 else 3) { i ->
         Tile(items[i], i in model.selected, story) { model.selected = if (i in model.selected) model.selected - i else model.selected + i }
+    }
+    p.notice?.let {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = c.warnInk)
+            Details(p.noticeDetail)
+        }
     }
     // Videos that come in several qualities: pick one (the best is chosen to start with).
     val qualities = model.directQualities(p)

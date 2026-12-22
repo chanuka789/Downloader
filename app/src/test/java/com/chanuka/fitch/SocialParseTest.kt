@@ -186,4 +186,24 @@ class StoryAccountTest {
         val http = com.chanuka.fitch.engine.social.SocialHttp(com.chanuka.fitch.engine.Site.INSTAGRAM, null, "UA")
         assertEquals("same-origin", com.chanuka.fitch.engine.social.Instagram(http).igHeaders()["Sec-Fetch-Site"])
     }
+
+    @Test fun allStoriesFromTheStoryPageQuery() {
+        fun item(n: Int) = """{"pk":"$n","media_type":1,"taken_at":1,"video_versions":null,"image_versions2":{"candidates":[{"url":"https://cdn/$n.jpg","width":1080,"height":1920}]}}"""
+        val body = Json.parseToJsonElement("""{"data":{"xdt_api__v1__feed__reels_media__connection":{"edges":[
+          {"node":{"id":"999","items":[${item(9)}]}},{"node":{"id":"4786035474","items":[${item(1)},${item(2)},${item(3)},${item(4)}]}}]}}}""").jsonObject
+        val c = InstagramParse.connection(body)!!
+        assertEquals(listOf("1", "2", "3", "4"), InstagramParse.reelItems(InstagramParse.reelFromConnection(c, "4786035474")!!).map { it.id })
+        assertEquals(null, InstagramParse.reelFromConnection(c, "5"))
+        val refused = Json.parseToJsonElement("""{"errors":[{"message":"Unauthorized logged out query."}]}""").jsonObject
+        assertEquals(null, InstagramParse.connection(refused))
+        assertEquals("Unauthorized logged out query.", InstagramParse.queryError(refused))
+    }
+
+    @Test fun pageCodesAndStoryForm() {
+        assertEquals("L1" to "D:1", InstagramParse.pageCodes("""["LSD",[],{"token":"L1"},323],["DTSGInitialData",[],{"token":"D:1"},258]"""))
+        assertEquals("L2" to "D2", InstagramParse.pageCodes("""<script type="application/json" id="__eqmc" nonce="x">{"u":"/a","f":"D2","l":"L2"}</script>"""))
+        assertEquals(null to null, InstagramParse.pageCodes("<html>"))
+        val v = Json.parseToJsonElement(InstagramParse.storyForm("highlight:5", "7", "L", "D")["variables"]!!).jsonObject
+        assertEquals("\"highlight:5\"", v["initial_reel_id"].toString())
+    }
 }

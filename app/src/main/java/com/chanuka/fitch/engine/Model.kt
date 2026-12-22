@@ -70,6 +70,9 @@ data class Preview(
     /** What yt-dlp found, saved so the download doesn't ask the site again (faster start). */
     val infoJson: String? = null,
     val audioOptions: List<AudioOption> = emptyList(),
+    /** Something the popup must say (like "only this story could be read"), with details for Show details. */
+    val notice: String? = null,
+    val noticeDetail: String? = null,
 )
 
 enum class Mode { VIDEO, AUDIO, PHOTO }

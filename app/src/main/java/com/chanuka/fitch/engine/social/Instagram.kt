@@ -94,37 +94,36 @@ class Instagram(private val http: SocialHttp) {
         var reel: JsonObject? = null
         var answered = false // Instagram really answered the question "which stories are there?"
         if (userId != null) {
-            try { reel = reels(userId); answered = true } catch (e: ReadProblem) {
-                if (e is ReadProblem.Offline) throw e
-                tries += "stories: " + (e.detail ?: e.message)
-            }
-            if (reel == null) try {
-                // The older address for one account's stories.
-                reel = api("feed/user/$userId/story/").obj("reel")
-            } catch (e: ReadProblem) {
-                if (e is ReadProblem.Offline) throw e
-                tries += "user story: " + (e.detail ?: e.message)
-            }
+            val found = fullReel(userId, "https://www.instagram.com/stories/${link.username}/", tries)
+            reel = found.first; answered = found.second
         }
-        val items = reel?.let { InstagramParse.reelItems(it) }?.takeIf { it.isNotEmpty() }
-            ?: single?.let { InstagramParse.items(it) }?.takeIf { it.isNotEmpty() }
+        val list = reel?.let { InstagramParse.reelItems(it) } ?: emptyList()
+        val shared = single?.let { InstagramParse.items(it) } ?: emptyList()
+        // The shared story is always in the list, even when Instagram left it out.
+        val items = (list + shared.filter { s -> list.none { it.id == s.id } }).takeIf { it.isNotEmpty() }
             ?: throw if (userId == null) ReadProblem.NothingFound("Fitch couldn't find the account @${link.username}.", tries.joinToString("\n"))
             else if (answered) ReadProblem.NothingFound(
                 "Instagram shows no stories from @${link.username}. They may have ended (stories last 24 hours). If you can still see them in Instagram, sign in again under Accounts in Fitch.",
                 tries.joinToString("\n").ifEmpty { null },
             )
             else ReadProblem.Failed("Instagram didn't give Fitch this story. Wait a few minutes and try again.", tries.joinToString("\n").ifEmpty { null })
+        // One story is only sure to be all of them when the story page's own query said so.
+        val partial = items.size == 1 && tries.none { it.matches(Regex("story page query: [1-9]\\d* items")) }
         val pre = link.storyId?.let { sid -> items.indexOfFirst { it.id == sid }.takeIf { it >= 0 }?.let { setOf(it) } } ?: items.indices.toSet()
         return Preview(
             url = url, site = Site.INSTAGRAM, title = "Stories from @${link.username}", author = "@${link.username}",
             thumbnail = items.first().thumb, durationSec = null, engine = EngineKind.DIRECT, items = items, preselected = pre,
             kindLine = "Stories · ${items.size} from the last 24h", usedSignIn = true,
             privateAccount = (reel?.obj("user") ?: owner)?.bool("is_private") == true,
+            notice = if (partial) "Instagram gave Fitch only this story. There may be more." else null,
+            noticeDetail = if (partial) tries.joinToString("\n") else null,
         )
     }
 
     private fun highlight(id: String, url: String): Preview {
-        val reel = reels("highlight:$id") ?: throw ReadProblem.NothingFound("This highlight was not found.")
+        val tries = mutableListOf<String>()
+        val reel = fullReel("highlight:$id", "https://www.instagram.com/stories/highlights/$id/", tries).first
+            ?: throw ReadProblem.NothingFound("This highlight was not found.", tries.joinToString("\n"))
         val items = InstagramParse.reelItems(reel)
         if (items.isEmpty()) throw ReadProblem.NothingFound("This highlight is empty.")
         val owner = reel.obj("user")?.str("username")
@@ -187,8 +186,54 @@ class Instagram(private val http: SocialHttp) {
         throw ReadProblem.NothingFound("Fitch couldn't find the account @$username.", tries.joinToString("\n"))
     }
 
-    private fun reels(reelId: String): JsonObject? {
-        return InstagramParse.findReel(api("feed/reels_media/?reel_ids=$reelId"), reelId)
+    /**
+     * All stories of one account (or one highlight), and whether Instagram answered at all. The simple address
+     * often gives nothing or only one story, so then the query instagram.com's own story page uses is asked too,
+     * and the longer list wins.
+     */
+    private fun fullReel(reelId: String, page: String, tries: MutableList<String>): Pair<JsonObject?, Boolean> {
+        var best: JsonObject? = null
+        var answered = false
+        fun size(r: JsonObject?) = r?.let { InstagramParse.reelItems(it).size } ?: 0
+        val ways = listOf<Pair<String, () -> JsonObject?>>(
+            "stories" to { InstagramParse.findReel(api("feed/reels_media/?reel_ids=$reelId"), reelId) },
+            "story page query" to { storyQuery(reelId, page) },
+        )
+        for ((name, ask) in ways) {
+            try {
+                val r = ask()
+                answered = true
+                tries += "$name: ${size(r)} items"
+                if (size(r) > size(best)) best = r
+                if (size(best) > 1) break
+            } catch (e: ReadProblem) {
+                if (e is ReadProblem.Offline) throw e
+                tries += "$name: " + (e.detail ?: e.message)
+            }
+        }
+        return best to answered
+    }
+
+    /** The query instagram.com's story page sends. It needs two codes that are written in the page itself. */
+    private fun storyQuery(reelId: String, pageUrl: String): JsonObject? {
+        val page = http.getText(pageUrl, mapOf("Accept" to "text/html,application/xhtml+xml", "Sec-Fetch-Mode" to "navigate", "Sec-Fetch-Dest" to "document", "Sec-Fetch-Site" to "none"))
+        val (lsd, dtsg) = InstagramParse.pageCodes(page)
+        if (dtsg == null) throw ReadProblem.Failed("Instagram's page has changed.", "no page code (lsd ${lsd != null}) in ${page.length} characters")
+        val headers = igHeaders() + buildMap {
+            put("X-FB-Friendly-Name", STORY_QUERY)
+            put("X-Root-Field-Name", "xdt_api__v1__feed__reels_media__connection")
+            put("Referer", pageUrl)
+            lsd?.let { put("X-FB-LSD", it) }
+            http.cookie("csrftoken")?.let { put("X-CSRFToken", it) }
+        }
+        var problem = ""
+        for (docId in STORY_QUERY_IDS) {
+            val body = http.postForm("https://www.instagram.com/graphql/query", InstagramParse.storyForm(reelId, docId, lsd, dtsg), headers)
+            val connection = InstagramParse.connection(body)
+            if (connection != null) return InstagramParse.reelFromConnection(connection, reelId)
+            problem = "query $docId: " + InstagramParse.queryError(body)
+        }
+        throw ReadProblem.Failed("Instagram refused the story list.", problem)
     }
 
     /**
@@ -241,11 +286,46 @@ class Instagram(private val http: SocialHttp) {
     private companion object {
         const val DESKTOP_APP_ID = "936619743392459"
         const val MOBILE_APP_ID = "1217981644879628"
+        const val STORY_QUERY = InstagramParse.STORY_QUERY
+        /** Instagram's numbers for that query, newest first (read from its page in Dec 2026). */
+        val STORY_QUERY_IDS = listOf("29558612610465144", "29306733562261201")
     }
 }
 
 /** The parts of the Instagram reader that only read JSON, kept apart so they can be tested. */
 object InstagramParse {
+    const val STORY_QUERY = "PolarisStoriesV3ReelPageGalleryQuery"
+
+    /** The two codes ("lsd", "fb_dtsg") a page gives its own data requests. */
+    fun pageCodes(page: String): Pair<String?, String?> {
+        fun first(vararg r: String) = r.firstNotNullOfOrNull { Regex(it).find(page)?.groupValues?.get(1)?.takeIf(String::isNotEmpty) }
+            // The codes sit inside JSON text: undo its escapes.
+            ?.let { runCatching { (lenientJson.parseToJsonElement("\"$it\"") as JsonPrimitive).content }.getOrDefault(it) }
+        val eqmc = Regex("""id="__eqmc"[^>]*>(\{.*?\})</script>""", RegexOption.DOT_MATCHES_ALL).find(page)?.groupValues?.get(1)
+            ?.let { runCatching { lenientJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+        return (eqmc?.str("l")?.ifEmpty { null } ?: first(""""LSD",\[\],\{"token":"([^"]+)"""", """"lsd":"([^"]+)"""")) to
+            (eqmc?.str("f")?.ifEmpty { null } ?: first(""""DTSGInitialData",\[\],\{"token":"([^"]+)"""", """"dtsg":\{"token":"([^"]+)""""))
+    }
+
+    fun storyForm(reelId: String, docId: String, lsd: String?, dtsg: String): Map<String, String> = mapOf(
+        "__d" to "www", "__user" to "0", "__a" to "1", "__req" to "0", "__comet_req" to "7",
+        "fb_dtsg" to dtsg, "jazoest" to "2" + dtsg.sumOf { it.code }, "lsd" to (lsd ?: ""),
+        "fb_api_caller_class" to "RelayModern", "fb_api_req_friendly_name" to STORY_QUERY, "server_timestamps" to "true",
+        "variables" to """{"initial_reel_id":"$reelId","reel_ids":["$reelId"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true,"__relay_internal__pv__PolarisLegalReportEnabledrelayprovider":true}""",
+        "doc_id" to docId,
+    )
+
+    /** The answer's list ("edges"), or null when the query was refused. */
+    fun connection(body: JsonObject): JsonObject? = body.obj("data")?.values?.firstNotNullOfOrNull { (it as? JsonObject)?.takeIf { o -> o["edges"] is JsonArray } }
+
+    /** The asked account's stories only: Instagram may add the next accounts to the list. */
+    fun reelFromConnection(connection: JsonObject, reelId: String): JsonObject? =
+        (connection["edges"] as JsonArray).mapNotNull { (it as? JsonObject)?.obj("node") }
+            .firstOrNull { n -> listOf("id", "pk").any { (n[it] as? JsonPrimitive)?.contentOrNull == reelId } }
+
+    fun queryError(body: JsonObject): String =
+        ((body["errors"] as? JsonArray)?.firstOrNull() as? JsonObject)?.str("message") ?: body.str("errorSummary") ?: "answer keys: ${body.keys.take(6)}"
+
     private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
     /** Turns a post's short code (the part after /p/) into its number. Private posts add 28 extra characters. */
