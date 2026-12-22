@@ -64,6 +64,9 @@ class Facebook(private val http: SocialHttp) {
     private fun toWww(url: String) = url.replace("://m.facebook.com", "://www.facebook.com").replace("://web.facebook.com", "://www.facebook.com")
         .replace("://facebook.com", "://www.facebook.com")
 
+    /** Throws [ReadProblem.SignInNeeded] when Facebook ended this sign-in (it then sends its sign-in page). */
+    fun checkSignIn() { http.getText("https://www.facebook.com/me", mapOf("Accept" to "text/html", "Sec-Fetch-Mode" to "navigate", "Sec-Fetch-Dest" to "document", "Sec-Fetch-Site" to "none")) }
+
     fun whoAmI(): String? = runCatching {
         val page = http.getText("https://www.facebook.com/me", mapOf("Accept" to "text/html"))
         FacebookParse.title(page)

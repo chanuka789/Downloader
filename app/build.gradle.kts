@@ -14,7 +14,9 @@ plugins {
 val releaseKeystore: String? = System.getenv("FITCH_KEYSTORE_PATH")
 
 // One APK per phone processor type keeps each APK small (Python, yt-dlp and ffmpeg are inside).
-val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2)
+val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2) +
+    // Only for the emulator tests on GitHub; never part of a release.
+    if (System.getenv("FITCH_EMULATOR") != null) mapOf("x86_64" to 3) else emptyMap()
 
 android {
     namespace = "com.chanuka.fitch"
@@ -26,6 +28,7 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = (System.getenv("FITCH_VERSION_CODE") ?: "1").toInt()
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionName = System.getenv("FITCH_VERSION_NAME") ?: "1.0.0"
     }
 
@@ -121,6 +124,9 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.json)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.core)
 }
 
 tasks.withType<Test>().configureEach {

@@ -30,7 +30,7 @@ object Notifier {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    fun progress(context: Context, title: String, line: String, progress: Float, cancel: PendingIntent) =
+    fun progress(context: Context, title: String, line: String, progress: Float, id: Long) =
         NotificationCompat.Builder(context, PROGRESS)
             .setSmallIcon(R.drawable.ic_stat_fitch)
             .setContentTitle(title)
@@ -40,7 +40,8 @@ object Notifier {
             .setSilent(true)
             .setProgress(1000, (progress * 1000).toInt(), progress <= 0f)
             .setContentIntent(openApp(context))
-            .addAction(0, "Cancel", cancel)
+            .addAction(0, "Pause", JobActions.intent(context, JobActions.PAUSE, id))
+            .addAction(0, "Cancel", JobActions.intent(context, JobActions.CANCEL, id))
             .setColor(0xFFC05F3B.toInt())
             .build()
 

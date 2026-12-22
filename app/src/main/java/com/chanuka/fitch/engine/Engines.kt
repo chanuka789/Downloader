@@ -89,7 +89,7 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
             // Stopped on purpose (popup closed, or the download took over): not an error to show.
             throw kotlinx.coroutines.CancellationException("Reading stopped")
         } catch (e: YoutubeDLException) {
-            throw YtDlpErrors.classify(e.message ?: "", site, signedIn = cookieFile != null)
+            throw YtDlpErrors.classify(e.message ?: "", site, signedIn = cookieFile != null, url = url)
         }
         val preview = YtDlpJson.parse(res.out, url, site, av1Mp4 = android.os.Build.VERSION.SDK_INT >= 34)
         val saved = runCatching {
@@ -98,6 +98,20 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
             File(dir, "${processId.filter { it.isLetterOrDigit() || it == '-' }}-${System.nanoTime()}.json").apply { writeText(res.out.substring(start)) }.absolutePath
         }.getOrNull()
         preview.copy(infoJson = saved)
+    }
+
+    /** The videos of a YouTube playlist (titles only, so it is quick), at most 200. */
+    suspend fun playlist(url: String, processId: String): Playlist = withContext(Dispatchers.IO) {
+        ensureStarted()
+        val req = YoutubeDLRequest(url).apply {
+            addOption("-J"); addOption("--flat-playlist"); addOption("--playlist-end", "200"); addOption("--socket-timeout", "20"); addOption("--cache-dir", cacheDir)
+        }
+        val res = try { YoutubeDL.getInstance().execute(req, processId, null) } catch (e: YoutubeDL.CanceledException) {
+            throw kotlinx.coroutines.CancellationException("Reading stopped")
+        } catch (e: YoutubeDLException) {
+            throw YtDlpErrors.classify(e.message ?: "", Site.YOUTUBE, signedIn = false)
+        }
+        YtDlpJson.playlist(res.out)
     }
 
     /** Removes saved page readings older than two hours (the links inside them expire). */
@@ -132,7 +146,7 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
         } catch (e: YoutubeDL.CanceledException) {
             throw kotlinx.coroutines.CancellationException("Canceled")
         } catch (e: YoutubeDLException) {
-            throw YtDlpErrors.classify(e.message ?: "", r.site, signedIn = cookieFile != null)
+            throw YtDlpErrors.classify(e.message ?: "", r.site, signedIn = cookieFile != null, url = r.url)
         }
         outDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && it.length() > 0 }?.sortedBy { it.name }
             ?: emptyList()

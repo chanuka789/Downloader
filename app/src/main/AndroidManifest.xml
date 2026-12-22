@@ -59,6 +59,8 @@
             android:exported="false"
             android:theme="@style/Theme.Fitch" />
 
+        <receiver android:name=".work.JobActions" android:exported="false" />
+
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"

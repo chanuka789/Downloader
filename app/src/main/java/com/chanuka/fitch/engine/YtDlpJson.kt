@@ -103,6 +103,7 @@ object YtDlpJson {
             if (isEmpty() && (audioOnly.isNotEmpty() || hasAudio)) add(AudioOption("M4A", null, audioOnly.mapNotNull { sizeOf(it, duration) }.maxOrNull()))
         }
         return Preview(
+            subtitles = subtitles(entry),
             audioOptions = audioOptions,
             url = url,
             site = site,
@@ -115,6 +116,31 @@ object YtDlpJson {
             hasAudio = hasAudio || byHeight.isEmpty(),
             kindLine = duration?.let { formatDuration(it) } ?: "",
         )
+    }
+
+    /** Subtitles people wrote (English first), then YouTube's automatic ones in the video's own language and English. */
+    fun subtitles(entry: JsonObject): List<SubtitleOption> {
+        fun name(code: String, formats: JsonElement?) = ((formats as? JsonArray)?.firstOrNull() as? JsonObject)?.str("name")
+            ?: java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { code }
+        val written = (entry["subtitles"] as? JsonObject).orEmpty().filterKeys { it != "live_chat" }
+            .map { (k, v) -> SubtitleOption(k, name(k, v)) }.sortedBy { if (it.key.startsWith("en")) 0 else if (it.key.startsWith("si")) 1 else 2 }
+        val auto = (entry["automatic_captions"] as? JsonObject).orEmpty()
+        val own = auto.keys.firstOrNull { it.endsWith("-orig") }
+        val made = listOfNotNull(own, "en".takeIf { it in auto && own?.startsWith("en") != true })
+            .map { SubtitleOption("auto:$it", name(it.removeSuffix("-orig"), null) + " (automatic)") }
+        return written + made
+    }
+
+    fun playlist(text: String): Playlist {
+        val start = Regex("""(?m)^\s*\{""").find(text)?.range?.first ?: throw ReadProblem.NothingFound("This playlist couldn't be read.")
+        val root = runCatching { json.parseToJsonElement(text.substring(start).trim()).jsonObject }.getOrElse { throw ReadProblem.NothingFound("This playlist couldn't be read.") }
+        val videos = (root["entries"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { e ->
+            val id = e.str("id") ?: return@mapNotNull null
+            val title = e.str("title")?.takeIf { it != "[Private video]" && it != "[Deleted video]" } ?: return@mapNotNull null
+            PlaylistVideo("https://www.youtube.com/watch?v=$id", title, (e["thumbnails"] as? JsonArray)?.lastOrNull()?.jsonObject?.str("url"), e.num("duration"))
+        }
+        if (videos.isEmpty()) throw ReadProblem.NothingFound("This playlist is empty or private.")
+        return Playlist(root.str("title") ?: "Playlist", videos)
     }
 
     /**

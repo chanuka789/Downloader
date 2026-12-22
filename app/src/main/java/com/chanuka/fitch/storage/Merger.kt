@@ -52,6 +52,11 @@ object Merger {
         }
     }
 
+    /** Stream-type videos arrive as raw transport data under an ".mp4" name, which galleries can't open well. */
+    fun isRawStream(f: File): Boolean = runCatching {
+        f.inputStream().use { s -> val b = ByteArray(189); s.read(b) == 189 && b[0] == 0x47.toByte() && b[188] == 0x47.toByte() }
+    }.getOrDefault(false)
+
     /** Joins a video-only file and a sound-only file in whatever way Android can. */
     fun joinAny(video: File, audio: File, outBase: File): File {
         val t = tracks(video); val a = tracks(audio)

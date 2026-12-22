@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,18 +77,23 @@ fun FitchApp(openPage: String?, onOpened: () -> Unit, onSecure: (Boolean) -> Uni
         if (openPage != null) onOpened()
     }
     LaunchedEffect(tab) { onSecure(tab.secure) }
+    // Once a day: is there a newer Fitch, and do the sign-ins still work?
+    LaunchedEffect(Unit) { runCatching { repo.updates.check() }; runCatching { repo.accounts.check() } }
+    LaunchedEffect(tab) { if (tab == Tab.Accounts) runCatching { repo.accounts.check() } }
 
     Box(Modifier.fillMaxSize()) {
         GlassBackground()
         AnimatedContent(tab, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) }, label = "tab") { t ->
             when (t) {
-                Tab.Home -> HomeScreen(onCheck = { text -> sheetText = text; model.load(text) }, onSeeAll = { tab = Tab.Downloads })
+                Tab.Home -> HomeScreen(onCheck = { text -> sheetText = text; model.load(text) }, onSeeAll = { tab = Tab.Downloads }, onAccounts = { tab = Tab.Accounts })
                 Tab.Downloads -> DownloadsScreen()
                 Tab.Accounts -> AccountsScreen()
                 Tab.Settings -> SettingsScreen()
             }
         }
         BottomBar(tab, { tab = it }, Modifier.align(Alignment.BottomCenter))
+        val deleted by repo.trash.pending.collectAsState()
+        deleted?.let { UndoBar(it.title, { repo.trash.undo() }, Modifier.align(Alignment.BottomCenter)) }
         if (sheetText != null) {
             PopupSurface(onDismiss = { model.close(); sheetText = null }) {
                 DownloadSheet(
@@ -98,6 +104,20 @@ fun FitchApp(openPage: String?, onOpened: () -> Unit, onSecure: (Boolean) -> Uni
                 )
             }
         }
+    }
+}
+
+/** "Deleted … Undo", for the few seconds before the files really go. */
+@Composable
+private fun UndoBar(title: String, onUndo: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalTallyColors.current
+    Row(
+        modifier.navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 92.dp).widthIn(max = 520.dp).fillMaxWidth()
+            .glass(RoundedCornerShape(20.dp), strong = true).padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Deleted: $title", style = MaterialTheme.typography.bodyMedium, color = c.ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        com.chanuka.fitch.ui.components.LinkText("Undo", onUndo)
     }
 }
 

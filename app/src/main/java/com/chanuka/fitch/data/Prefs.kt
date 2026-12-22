@@ -30,6 +30,18 @@ data class Settings(
     val turbo: Boolean = true,
     /** When Turbo last failed on this phone; Fitch then skips it for 3 days and uses normal downloads. */
     val turboFailedAt: Long = 0,
+    /** Downloads wait until the phone is on Wi-Fi (or another connection without a data limit). */
+    val wifiOnly: Boolean = false,
+    /** Your own folder (picked with Android's folder picker); null = Download/Fitch. */
+    val saveTree: String? = null,
+    val gallery: Boolean = true,
+    /** Sites that signed Fitch out since the last sign-in. */
+    val expired: Set<String> = emptySet(),
+    val sessionsCheckedAt: Long = 0,
+    val updateAlerts: Boolean = true,
+    val updateCheckedAt: Long = 0,
+    /** A newer Fitch on GitHub, like "1.5.0". */
+    val newVersion: String? = null,
 ) {
     fun remembered(site: Site): Choice? = remember[site.name]?.normal()
     val turboNow: Boolean get() = turbo && System.currentTimeMillis() - turboFailedAt > 3L * 24 * 3600_000

@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.chanuka.fitch.data.SavedFile
 import com.chanuka.fitch.engine.Site
@@ -14,11 +15,13 @@ import java.io.File
  * Download/Fitch/<Site>/ for videos and photos (they also show in the Gallery), Music/Fitch/ for audio.
  * No storage permission is needed for this on Android 10 and newer.
  */
-class Saver(private val context: Context) {
+class Saver(private val context: Context, private val tree: () -> String? = { null }) {
 
     fun save(file: File, site: Site, niceName: String): SavedFile {
         val ext = file.extension.lowercase().ifEmpty { "bin" }
         val mime = FileNames.mime(ext)
+        // Your own folder; if it was removed or its permission is gone, the normal place is used so nothing is lost.
+        tree()?.let { t -> runCatching { return saveToTree(Uri.parse(t), file, site, "${FileNames.safe(niceName)}.$ext", mime) } }
         val audio = mime.startsWith("audio/")
         val folder = if (audio) "${Environment.DIRECTORY_MUSIC}/Fitch" else "${Environment.DIRECTORY_DOWNLOADS}/Fitch/${site.folder}"
         val name = "${FileNames.safe(niceName)}.$ext"
@@ -42,7 +45,40 @@ class Saver(private val context: Context) {
         return SavedFile(uri.toString(), mime, name, file.length(), folder)
     }
 
-    fun delete(saved: SavedFile) { runCatching { context.contentResolver.delete(Uri.parse(saved.uri), null, null) } }
+    fun delete(saved: SavedFile) {
+        val uri = Uri.parse(saved.uri)
+        runCatching {
+            if (DocumentsContract.isDocumentUri(context, uri)) DocumentsContract.deleteDocument(context.contentResolver, uri)
+            else context.contentResolver.delete(uri, null, null)
+        }
+    }
+
+    private fun saveToTree(tree: Uri, file: File, site: Site, name: String, mime: String): SavedFile {
+        val resolver = context.contentResolver
+        val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val folder = child(tree, site.folder) ?: DocumentsContract.createDocument(resolver, root, DocumentsContract.Document.MIME_TYPE_DIR, site.folder) ?: root
+        val doc = DocumentsContract.createDocument(resolver, folder, mime, name) ?: error("The folder refused the file.")
+        try {
+            resolver.openOutputStream(doc)?.use { out -> file.inputStream().use { it.copyTo(out, 256 * 1024) } } ?: error("Could not write the file.")
+        } catch (e: Exception) {
+            runCatching { DocumentsContract.deleteDocument(resolver, doc) }
+            throw e
+        }
+        return SavedFile(doc.toString(), mime, name, file.length(), "${folderName(tree.toString())}/${site.folder}")
+    }
+
+    private fun child(tree: Uri, name: String): Uri? {
+        val kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        context.contentResolver.query(kids, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
+            while (c.moveToNext()) if (c.getString(1) == name) return DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
+        }
+        return null
+    }
+
+    companion object {
+        /** "Movies/Fitch" from a folder address, to show in the app. */
+        fun folderName(tree: String): String = runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(tree)).substringAfter(':').ifEmpty { "Phone storage" } }.getOrDefault("Your folder")
+    }
 }
 
 object FileNames {

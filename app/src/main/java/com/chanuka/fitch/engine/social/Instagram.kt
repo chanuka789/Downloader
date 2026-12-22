@@ -276,6 +276,12 @@ class Instagram(private val http: SocialHttp) {
         "Sec-Fetch-Dest" to "empty",
     )
 
+    /** Throws [ReadProblem.SignInNeeded] when Instagram ended this sign-in. */
+    fun checkSignIn() {
+        val id = http.cookie("ds_user_id") ?: return
+        http.getJson("https://www.instagram.com/api/v1/users/$id/info/", igHeaders())
+    }
+
     /** Looks up the signed-in user's name for the Accounts screen. */
     fun whoAmI(): String? = runCatching {
         val id = http.cookie("ds_user_id") ?: return null

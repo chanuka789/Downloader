@@ -20,6 +20,8 @@ class FitchApplication : Application() {
         scope.launch {
             Sessions.cleanCookieFiles(this@FitchApplication)
             repo.engines.cleanInfo()
+            // Downloads that were cut off (phone restarted, app stopped) go on by themselves.
+            if (repo.db.downloads().waiting() > 0) Jobs.kick(this@FitchApplication)
             runCatching { repo.engines.ensureStarted() }
         }
         Jobs.scheduleEngineUpdates(this, repo.prefs.settings.value.autoUpdateEngine)

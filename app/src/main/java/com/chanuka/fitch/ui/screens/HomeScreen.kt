@@ -58,19 +58,29 @@ import com.chanuka.fitch.ui.components.ScreenTitle
 import com.chanuka.fitch.ui.components.SectionHeader
 import com.chanuka.fitch.ui.components.ThinDivider
 import com.chanuka.fitch.ui.components.pressable
+import com.chanuka.fitch.ui.sheet.FilesSheet
+import com.chanuka.fitch.ui.sheet.openJob
 import com.chanuka.fitch.ui.sheet.progressLine
 import com.chanuka.fitch.ui.theme.LocalTallyColors
 import com.chanuka.fitch.ui.theme.Lucide
 import com.chanuka.fitch.ui.theme.MoreIcons
 
 @Composable
-fun HomeScreen(onCheck: (String) -> Unit, onSeeAll: () -> Unit) {
+fun HomeScreen(onCheck: (String) -> Unit, onSeeAll: () -> Unit, onAccounts: () -> Unit) {
     val c = LocalTallyColors.current
     val context = LocalContext.current
     val repo = remember { Repo.get(context) }
     val jobs by repo.db.downloads().all().collectAsState(initial = emptyList())
     val engine by repo.engines.state.collectAsState()
     var link by rememberSaveable { mutableStateOf("") }
+    val settings by repo.prefs.settings.collectAsState()
+    val deleting by repo.trash.pending.collectAsState()
+    var several by remember { mutableStateOf<DownloadJob?>(null) }
+    // Only "a link was copied" is looked at here; the text itself is read when you tap.
+    var copiedAt by rememberSaveable { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var ignored by rememberSaveable { androidx.compose.runtime.mutableLongStateOf(0L) }
+    val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    androidx.compose.runtime.LaunchedEffect(focused) { if (focused) copiedAt = copiedLinkTime(context) }
 
     LazyColumn(
         Modifier.fillMaxSize().statusBarsPadding(),
@@ -88,6 +98,22 @@ fun HomeScreen(onCheck: (String) -> Unit, onSeeAll: () -> Unit) {
                 }
             }
         }
+        settings.newVersion?.let { v ->
+            item {
+                Notice("Fitch $v is ready", "Tap to open its download page.", Lucide.Sparkles) {
+                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(com.chanuka.fitch.data.Updates.PAGE))) }
+                }
+            }
+        }
+        settings.expired.mapNotNull { n -> runCatching { Site.valueOf(n) }.getOrNull() }.forEach { s ->
+            item { Notice("${s.label} signed you out", "Tap to sign in again. Private posts and stories need it.", Lucide.Lock, onClick = onAccounts) }
+        }
+        if (copiedAt > 0 && copiedAt != ignored && link.isEmpty()) item {
+            Notice("You copied a link", "Tap to download it.", MoreIcons.Link, onDismiss = { ignored = copiedAt }) {
+                ignored = copiedAt
+                clipboardText(context)?.let { link = ""; onCheck(it) }
+            }
+        }
         item {
             FitchCard(Modifier.widthIn(max = 640.dp)) {
                 Text("Link", style = MaterialTheme.typography.titleSmall, color = c.ink)
@@ -96,7 +122,7 @@ fun HomeScreen(onCheck: (String) -> Unit, onSeeAll: () -> Unit) {
                         Modifier.weight(1f).heightIn(min = 50.dp).clip(Fitch.FieldShape).background(c.field).border(1.dp, c.hairline, Fitch.FieldShape).padding(horizontal = 14.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        if (link.isEmpty()) Text("https://…", style = MaterialTheme.typography.bodyLarge, color = c.soft)
+                        if (link.isEmpty()) Text("One link or several", style = MaterialTheme.typography.bodyLarge, color = c.soft)
                         BasicTextField(
                             link, { link = it }, singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = c.ink),
@@ -114,7 +140,7 @@ fun HomeScreen(onCheck: (String) -> Unit, onSeeAll: () -> Unit) {
                 PrimaryButton("Check link", { onCheck(link.ifBlank { clipboardText(context) ?: "" }) }, Modifier.fillMaxWidth().padding(top = 12.dp))
             }
         }
-        val running = jobs.filter { it.active }
+        val running = jobs.filter { it.active || it.state == Status.PAUSED }
         if (running.isNotEmpty()) {
             item { SectionHeader("Now", Modifier.widthIn(max = 640.dp)) }
             item {
@@ -123,18 +149,37 @@ fun HomeScreen(onCheck: (String) -> Unit, onSeeAll: () -> Unit) {
                 }
             }
         }
-        val recent = jobs.filter { !it.active }.take(5)
+        val recent = jobs.filter { !it.active && it.state != Status.PAUSED && it.id != deleting?.id }.take(5)
         if (recent.isNotEmpty()) {
             item { SectionHeader("Recent", Modifier.widthIn(max = 640.dp), action = "See all", onAction = onSeeAll) }
             item {
                 ListCard(Modifier.widthIn(max = 640.dp)) {
-                    recent.forEachIndexed { i, j -> if (i > 0) ThinDivider(); JobRow(j, showProgress = false) }
+                    recent.forEachIndexed { i, j -> if (i > 0) ThinDivider(); JobRow(j, showProgress = false, onClick = if (j.state == Status.DONE) ({ openJob(context, j) { several = it } }) else null) }
                 }
             }
         }
         if (jobs.isEmpty()) item { HowTo(Modifier.widthIn(max = 640.dp)) }
     }
+    several?.let { FilesSheet(it) { several = null } }
 }
+
+/** A card that asks for one tap: a new version, a copied link, a lost sign-in. */
+@Composable
+private fun Notice(title: String, text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onDismiss: (() -> Unit)? = null, onClick: () -> Unit) {
+    ListCard(Modifier.widthIn(max = 640.dp)) {
+        com.chanuka.fitch.ui.components.ListRow(title, subtitle = text, leading = { com.chanuka.fitch.ui.components.IconTile(icon) }, chevron = onDismiss == null, onClick = onClick,
+            trailing = onDismiss?.let { d -> { com.chanuka.fitch.ui.components.CircleButton(Lucide.X, "Not now", d, size = 36.dp) } })
+    }
+}
+
+/** When a link was copied in the last 10 minutes, or 0. Only the clipboard's label is read, not its text. */
+private fun copiedLinkTime(context: Context): Long = runCatching {
+    val d = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClipDescription ?: return 0
+    if (!d.hasMimeType("text/*") || System.currentTimeMillis() - d.timestamp > 10 * 60_000) return 0
+    val isLink = if (android.os.Build.VERSION.SDK_INT >= 31 && d.classificationStatus == android.content.ClipDescription.CLASSIFICATION_COMPLETE)
+        d.getConfidenceScore(android.view.textclassifier.TextClassifier.TYPE_URL) > 0.5f else false
+    if (isLink) d.timestamp else 0
+}.getOrDefault(0)
 
 @Composable
 private fun HowTo(modifier: Modifier) {
@@ -176,14 +221,14 @@ fun JobRow(j: DownloadJob, showProgress: Boolean, trailing: (@Composable () -> U
                 else -> progressLine(j)
             }
             Text(line, style = MaterialTheme.typography.bodySmall, color = if (j.state == Status.FAILED) c.dangerInk else c.soft, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (showProgress && j.active) ProgressBar(j.progress, height = 5.dp)
+            if (showProgress && (j.active || j.state == Status.PAUSED)) ProgressBar(j.progress, height = 5.dp)
         }
         if (trailing != null) trailing() else if (!showProgress) Pill(kindOf(j))
     }
 }
 
-private fun kindOf(j: DownloadJob) = when {
-    j.summary.contains("kbps") -> "Audio"
+internal fun kindOf(j: DownloadJob) = when {
+    j.summary.contains("kbps") || j.summary == "M4A" || j.summary == "OPUS" -> "Audio"
     j.summary.contains("photo") && !j.summary.contains("video") -> "Photos"
     j.itemCount > 1 -> "Items"
     else -> "Video"

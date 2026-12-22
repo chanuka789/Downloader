@@ -26,6 +26,14 @@ object Formats {
         // No FFmpeg in the app: yt-dlp saves video and audio as separate files and Fitch joins them with Android's own tools.
         o += "--fixup" to "never"
         o += "--no-abort-on-error" to null
+        if (r.subs != null && r.mode != "AUDIO") {
+            val auto = r.subs.startsWith("auto:")
+            o += (if (auto) "--write-auto-subs" else "--write-subs") to null
+            o += "--sub-langs" to r.subs.removePrefix("auto:")
+            o += "--sub-format" to "srt/vtt/best"
+            // Missing subtitles must not stop the video.
+            o += "--ignore-errors" to null
+        }
         if (r.mode == "AUDIO") {
             // The site's own audio, not re-encoded: M4A (AAC) or Opus.
             o += "-f" to if (r.audioFormat == "OPUS") "ba[acodec=opus]/ba[ext=webm]/ba/b" else "ba[ext=m4a]/ba[acodec^=mp4a]/ba/b"

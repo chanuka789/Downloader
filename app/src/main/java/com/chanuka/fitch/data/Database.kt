@@ -13,7 +13,7 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 
-enum class Status { QUEUED, RUNNING, DONE, FAILED, CANCELED }
+enum class Status { QUEUED, RUNNING, PAUSED, DONE, FAILED, CANCELED }
 
 /** A saved file: its MediaStore address, type and size. */
 @Serializable
@@ -55,11 +55,19 @@ interface DownloadDao {
     suspend fun progress(id: Long, progress: Float, total: Long, speed: String?, eta: Long, done: Int)
     @Query("UPDATE downloads SET status = :status, error = :error WHERE id = :id") suspend fun setStatus(id: Long, status: String, error: String?)
     @Query("UPDATE downloads SET status = 'DONE', progress = 1, files = :files, itemsDone = itemCount, speed = NULL WHERE id = :id") suspend fun done(id: Long, files: String)
-    @Query("UPDATE downloads SET status = 'FAILED', error = 'Fitch was closed during the download. Tap Retry.' WHERE status IN ('QUEUED','RUNNING')") suspend fun failInterrupted()
+    /** The next one to download. Only one worker runs, so a "running" one here was interrupted and goes on. */
+    @Query("SELECT * FROM downloads WHERE status IN ('QUEUED','RUNNING') ORDER BY CASE status WHEN 'RUNNING' THEN 0 ELSE 1 END, id LIMIT 1") suspend fun next(): DownloadJob?
+    @Query("SELECT COUNT(*) FROM downloads WHERE status IN ('QUEUED','RUNNING')") suspend fun waiting(): Int
+    @Query("SELECT * FROM downloads WHERE status = 'DONE' ORDER BY id DESC") suspend fun finished(): List<DownloadJob>
+    @Query("UPDATE downloads SET status = :to, speed = NULL, error = NULL WHERE id = :id AND status IN ('QUEUED','RUNNING','PAUSED')") suspend fun stop(id: Long, to: String)
+    @Query("UPDATE downloads SET status = 'QUEUED', speed = NULL, error = NULL WHERE id = :id AND status NOT IN ('RUNNING','DONE')") suspend fun requeue(id: Long)
+    @Query("UPDATE downloads SET thumbnail = :thumb WHERE id = :id") suspend fun thumb(id: Long, thumb: String)
+    @Query("UPDATE downloads SET title = :title, thumbnail = :thumb, summary = :summary, itemCount = :items, request = :request WHERE id = :id")
+    suspend fun resolved(id: Long, title: String, thumb: String?, summary: String, items: Int, request: String)
     @Query("DELETE FROM downloads WHERE id = :id") suspend fun delete(id: Long)
     @Query("UPDATE downloads SET title = :title WHERE id = :id") suspend fun rename(id: Long, title: String)
     @Query("UPDATE downloads SET speed = :note WHERE id = :id") suspend fun note(id: Long, note: String)
-    @Query("DELETE FROM downloads WHERE status NOT IN ('QUEUED','RUNNING')") suspend fun clearFinished()
+    @Query("DELETE FROM downloads WHERE status IN (:statuses)") suspend fun clear(statuses: List<String>)
     @Query("DELETE FROM downloads") suspend fun deleteAll()
 }
 

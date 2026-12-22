@@ -42,6 +42,42 @@ object Links {
         return runCatching { URI(https).host }.getOrNull()?.takeIf { it.contains('.') }?.let { https }
     }
 
+    /** Every different web link in a text, for pasting several at once. */
+    fun allUrls(text: String?): List<String> =
+        if (text.isNullOrBlank()) emptyList()
+        else urlPattern.findAll(text).mapNotNull { firstUrl(it.value) }.distinctBy(::key).take(50).toList()
+
+    /** The same post or video gives the same key, however its link was shared. */
+    fun key(url: String): String {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return url
+        val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return url
+        val path = (uri.rawPath ?: "").trimEnd('/')
+        fun q(name: String) = uri.rawQuery?.split('&')?.firstOrNull { it.startsWith("$name=") }?.substringAfter('=')
+        val last = path.substringAfterLast('/')
+        return when {
+            host == "youtu.be" -> "yt:$last"
+            host.endsWith("youtube.com") -> q("v")?.let { "yt:$it" } ?: if (path.startsWith("/shorts/") || path.startsWith("/live/")) "yt:$last" else q("list")?.let { "ytlist:$it" } ?: "$host$path"
+            host.endsWith("instagram.com") -> when (val ig = instagram(path.split('/').filter { it.isNotEmpty() })) {
+                is IgLink.Post -> "ig:${ig.shortcode}"
+                else -> "$host$path"
+            }
+            host.endsWith("facebook.com") -> "fb:$path" + listOf("v", "fbid", "story_fbid", "id", "set").mapNotNull { n -> q(n)?.let { "&$n=$it" } }.joinToString("")
+            else -> "$host$path" + (uri.rawQuery?.let { "?$it" } ?: "")
+        }
+    }
+
+    /** The playlist behind a YouTube link, or null. Mixes ("RD…") are endless and personal, so they don't count. */
+    fun playlist(url: String): String? {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        if (!(host.endsWith("youtube.com") || host == "youtu.be")) return null
+        val id = uri.rawQuery?.split('&')?.firstOrNull { it.startsWith("list=") }?.substringAfter('=') ?: return null
+        return if (id.isEmpty() || id.startsWith("RD") || id == "WL" || id == "LL") null else "https://www.youtube.com/playlist?list=$id"
+    }
+
+    /** True when the link is only a playlist, not one video in it. */
+    fun isOnlyPlaylist(url: String) = playlist(url) != null && "/playlist" in url.substringBefore('?')
+
     fun parse(url: String): LinkInfo? {
         val uri = runCatching { URI(url) }.getOrNull() ?: return null
         if (!uri.scheme.equals("https", ignoreCase = true)) return null

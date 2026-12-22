@@ -73,7 +73,15 @@ data class Preview(
     /** Something the popup must say (like "only this story could be read"), with details for Show details. */
     val notice: String? = null,
     val noticeDetail: String? = null,
+    val subtitles: List<SubtitleOption> = emptyList(),
 )
+
+/** One subtitle language; [key] is what [DownloadRequest.subs] takes. */
+data class SubtitleOption(val key: String, val label: String)
+
+/** A YouTube playlist: its videos, to tick. */
+data class Playlist(val title: String, val videos: List<PlaylistVideo>)
+data class PlaylistVideo(val url: String, val title: String, val thumbnail: String?, val durationSec: Double?)
 
 enum class Mode { VIDEO, AUDIO, PHOTO }
 
@@ -84,7 +92,7 @@ data class DownloadRequest(
     val site: Site,
     val title: String,
     val thumbnail: String? = null,
-    val engine: String,              // "YTDLP" or "DIRECT"
+    val engine: String,              // "YTDLP", "DIRECT", or "AUTO" (read the link first, then the usual choice)
     val mode: String = "VIDEO",      // VIDEO or AUDIO for yt-dlp
     val height: Int = 1080,
     val container: String = "MP4",   // MP4, WEBM, MKV
@@ -97,6 +105,8 @@ data class DownloadRequest(
     val turbo: Boolean = true,
     /** The exact yt-dlp format picked in the popup (like "137+140"); the general rule is the fallback. */
     val formatId: String? = null,
+    /** Subtitles to save next to the video: a language code, or "auto:" and a code for the automatic ones. */
+    val subs: String? = null,
 )
 
 /** Why a link couldn't be read, in words for the popup. */
