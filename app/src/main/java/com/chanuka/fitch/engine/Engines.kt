@@ -78,6 +78,8 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
             addOption("--socket-timeout", "20")
             if (cookieFile != null) addOption("--cookies", cookieFile.absolutePath)
             if (userAgent != null) addOption("--add-header", "User-Agent:$userAgent")
+            // Without this Instagram answers data requests with its web page (see Instagram.igHeaders).
+            if (site == Site.INSTAGRAM) addOption("--add-header", "Sec-Fetch-Site:same-origin")
             // Without Turbo, split YouTube files into parts so yt-dlp can fetch 8 at once. (aria2c needs whole files.)
             YtDlpArgs.youtube(site, fast, dashy = !turbo())?.let { addOption("--extractor-args", it) }
         }

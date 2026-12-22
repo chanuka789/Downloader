@@ -181,4 +181,9 @@ class StoryAccountTest {
         assertEquals(1, media.size)
         assertTrue(media[0].url.contains("111_222_333"))
     }
+
+    @Test fun instagramDataRequestsLookLikeItsOwnPages() {
+        val http = com.chanuka.fitch.engine.social.SocialHttp(com.chanuka.fitch.engine.Site.INSTAGRAM, null, "UA")
+        assertEquals("same-origin", com.chanuka.fitch.engine.social.Instagram(http).igHeaders()["Sec-Fetch-Site"])
+    }
 }

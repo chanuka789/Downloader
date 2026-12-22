@@ -92,8 +92,9 @@ class Instagram(private val http: SocialHttp) {
                 null
             }
         var reel: JsonObject? = null
+        var answered = false // Instagram really answered the question "which stories are there?"
         if (userId != null) {
-            try { reel = reels(userId) } catch (e: ReadProblem) {
+            try { reel = reels(userId); answered = true } catch (e: ReadProblem) {
                 if (e is ReadProblem.Offline) throw e
                 tries += "stories: " + (e.detail ?: e.message)
             }
@@ -108,7 +109,11 @@ class Instagram(private val http: SocialHttp) {
         val items = reel?.let { InstagramParse.reelItems(it) }?.takeIf { it.isNotEmpty() }
             ?: single?.let { InstagramParse.items(it) }?.takeIf { it.isNotEmpty() }
             ?: throw if (userId == null) ReadProblem.NothingFound("Fitch couldn't find the account @${link.username}.", tries.joinToString("\n"))
-            else ReadProblem.NothingFound("@${link.username} has no stories right now. Stories disappear after 24 hours.", tries.joinToString("\n").ifEmpty { null })
+            else if (answered) ReadProblem.NothingFound(
+                "Instagram shows no stories from @${link.username}. They may have ended (stories last 24 hours). If you can still see them in Instagram, sign in again under Accounts in Fitch.",
+                tries.joinToString("\n").ifEmpty { null },
+            )
+            else ReadProblem.Failed("Instagram didn't give Fitch this story. Wait a few minutes and try again.", tries.joinToString("\n").ifEmpty { null })
         val pre = link.storyId?.let { sid -> items.indexOfFirst { it.id == sid }.takeIf { it >= 0 }?.let { setOf(it) } } ?: items.indices.toSet()
         return Preview(
             url = url, site = Site.INSTAGRAM, title = "Stories from @${link.username}", author = "@${link.username}",
@@ -203,7 +208,7 @@ class Instagram(private val http: SocialHttp) {
                 return http.getJson(u, igHeaders(app))
             } catch (e: ReadProblem) {
                 // No internet, or Instagram asked to slow down: trying again now won't help.
-                if (e is ReadProblem.Offline || e.detail?.startsWith("HTTP 429") == true) throw e
+                if (e is ReadProblem.Offline || e.detail?.startsWith("HTTP 429") == true || e.detail?.contains("wait a few minutes", ignoreCase = true) == true) throw e
                 // "Not found" from the first way is a real answer for a removed post; still try once more as a phone.
                 if (first == null) first = e
             }
@@ -211,13 +216,19 @@ class Instagram(private val http: SocialHttp) {
         throw first!!
     }
 
-    /** The same headers yt-dlp sends; with more (like "Accept: application/json") Instagram answers with its web page. */
-    private fun igHeaders(appId: String = DESKTOP_APP_ID): Map<String, String> = mapOf(
+    /**
+     * The headers instagram.com's own pages send with a data request. "Sec-Fetch-Site: same-origin" decides it
+     * (checked Dec 2026): without it Instagram answers every data address with its web page.
+     */
+    internal fun igHeaders(appId: String = DESKTOP_APP_ID): Map<String, String> = mapOf(
         "X-IG-App-ID" to appId,
         "X-ASBD-ID" to "359341",
         "X-IG-WWW-Claim" to "0",
         "Origin" to "https://www.instagram.com",
         "Accept" to "*/*",
+        "Sec-Fetch-Site" to "same-origin",
+        "Sec-Fetch-Mode" to "cors",
+        "Sec-Fetch-Dest" to "empty",
     )
 
     /** Looks up the signed-in user's name for the Accounts screen. */
