@@ -77,6 +77,12 @@ class FeaturesTest {
         } finally { PhoneCan.sdk = 34 }
     }
 
+    @Test fun bareVideoFileIsAVideo() {
+        val v = YtDlpJson.parse("""{"id":"h","title":"h","ext":"mp4","vcodec":null,"acodec":null,"direct":true,"format_id":"0","url":"https://e/h.mp4"}""", "u", Site.OTHER)
+        assertEquals(1, v.videoOptions.size)
+        assertTrue(YtDlpJson.parse("""{"id":"h","title":"h","ext":"mp3","direct":true,"url":"https://e/h.mp3"}""", "u", Site.OTHER).videoOptions.isEmpty())
+    }
+
     @Test fun newerVersion() {
         assertTrue(Updates.isNewer("1.10.0", "1.9.9")); assertFalse(Updates.isNewer("1.5.0", "1.5.0")); assertFalse(Updates.isNewer("", "1.5.0"))
     }

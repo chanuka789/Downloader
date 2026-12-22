@@ -80,7 +80,9 @@ object YtDlpJson {
             val plain = formats.filter { it.str("vcodec") != "none" && it.str("ext") != "mhtml" && it.str("url") != null }
             // yt-dlp lists formats from worst to best.
             val best = plain.lastOrNull { it.str("acodec").let { a -> a == null || a != "none" } } ?: plain.lastOrNull()
-            if (best != null || entry.str("vcodec").let { it != null && it != "none" } || entry.int("height") != null) {
+            if (best != null || entry.str("vcodec").let { it != null && it != "none" } || entry.int("height") != null ||
+                // A bare video file: the site says nothing about it, but its type does.
+                formats.isEmpty() && entry.str("ext") in setOf("mp4", "webm", "mkv", "mov", "m4v")) {
                 val h = best?.let { quality(it) }?.takeIf { it > 0 } ?: 0
                 val id = best?.str("format_id")
                 // Size and type of this very file; the entry's own values describe another file when there are formats.

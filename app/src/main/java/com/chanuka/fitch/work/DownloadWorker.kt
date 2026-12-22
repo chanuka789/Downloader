@@ -52,6 +52,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private var otherQuality = false
     private var noSubtitles = false
 
+    /** Android 10 and 11 ask for this before an urgent job may start; without it no download began there. */
+    override suspend fun getForegroundInfo(): ForegroundInfo =
+        (dao.next()).let { j -> foreground(j?.id ?: 0, j?.title ?: "Downloading", "Starting…", j?.progress ?: 0f) }
+
     /** Takes waiting downloads one after another until none is left. */
     override suspend fun doWork(): Result = queue.withLock {
         while (true) {

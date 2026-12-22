@@ -36,10 +36,13 @@ adb shell am start -W -a android.intent.action.SEND -t text/plain --es android.i
 for _ in $(seq 1 20); do ui | grep -q 'text="Download' && break; sleep 2; done
 shot ready 1
 b=$(ui | grep -o 'text="Download[^"]*"' | tail -1 | sed 's/text="//;s/"$//'); echo "button: $b"; tap "$b"
-sleep 12
+sleep 5
 adb shell am start -W -n com.chanuka.fitch/.MainActivity
-tap Downloads; shot gallery 3
-ui | grep -q "Done 1" || { echo "::error::The shared video was not saved"; fail=1; shot notsaved; }
+tap Downloads
+for _ in $(seq 1 30); do ui | grep -q "Done 1" && break; sleep 2; done
+shot gallery 3
+ui | grep -q "Done 1" || { echo "::error::The shared video was not saved"; fail=1; b=$(ui | grep -o 'text="Running[^"]*"' | sed 's/text="//;s/"$//'); tap "$b"; shot notsaved; }
+ui | grep -q "M4A" && { echo "::error::A video was saved as sound"; fail=1; }
 adb shell am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://www.youtube.com/watch?v=jNQXAC9IVRw" -n com.chanuka.fitch/.share.ShareActivity
 shot youtube 25
 if ui | grep -q "Quality"; then tap "Download" >/dev/null || adb shell input swipe 500 1500 500 600; shot youtube2 3; fi
