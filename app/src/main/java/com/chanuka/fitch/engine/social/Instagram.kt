@@ -291,7 +291,7 @@ object InstagramParse {
             .map { it.first }.distinctBy { it.height }
     }
 
-    /** Video-only H.264/H.265 files in a DASH manifest, each paired with the best AAC sound file. */
+    /** Video-only files in a DASH manifest (H.264 first at each size), each paired with the best AAC sound file. */
     fun dash(xml: String): List<VideoVariant> {
         data class Rep(val mime: String, val codecs: String, val w: Int, val h: Int, val bw: Long, val url: String)
         val reps = Regex("""<Representation\b([^>]*)>(.*?)</Representation>""", RegexOption.DOT_MATCHES_ALL).findAll(xml).mapNotNull { r ->
@@ -304,8 +304,10 @@ object InstagramParse {
         // The adaptation set may hold the type instead of each representation.
         val audio = reps.filter { (it.mime.startsWith("audio") || it.codecs.startsWith("mp4a")) && it.codecs.let { c -> c.isEmpty() || c.startsWith("mp4a") } }
             .maxByOrNull { it.bw }?.url ?: audioFromSets(xml)
-        val videos = reps.filter { it.h > 0 && it.codecs.let { c -> c.startsWith("avc") || c.startsWith("hev") || c.startsWith("hvc") } }
-        return videos.sortedWith(compareByDescending<Rep> { shortSide(it.w, it.h) }.thenByDescending { it.codecs.startsWith("avc") }.thenByDescending { it.bw })
+        // H.264/H.265 join as they are; VP9 joins with the sound converted to Opus (WEBM); AV1 as MP4 on newer phones.
+        fun rank(c: String) = when { c.startsWith("avc") -> 0; c.startsWith("hev") || c.startsWith("hvc") -> 1; c.startsWith("vp09") || c.startsWith("vp9") -> 2; c.startsWith("av01") -> 3; else -> 9 }
+        val videos = reps.filter { it.h > 0 && rank(it.codecs) < 9 }
+        return videos.sortedWith(compareByDescending<Rep> { shortSide(it.w, it.h) }.thenBy { rank(it.codecs) }.thenByDescending { it.bw })
             .map { VideoVariant(shortSide(it.w, it.h), it.url, audio, it.codecs) }
     }
 

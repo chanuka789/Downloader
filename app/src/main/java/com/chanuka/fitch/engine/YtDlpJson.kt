@@ -19,7 +19,8 @@ object YtDlpJson {
     /** Standard heights offered as chips; others (like 1088) are folded into the nearest below. */
     private val standard = listOf(4320, 2160, 1440, 1080, 720, 480, 360, 240, 144)
 
-    fun parse(text: String, url: String, site: Site): Preview {
+    /** [av1Mp4]: this phone can put AV1 video in an MP4 (Android 14 and newer). */
+    fun parse(text: String, url: String, site: Site, av1Mp4: Boolean = false): Preview {
         // yt-dlp may print warnings before the JSON line.
         val start = Regex("""(?m)^\s*\{""").find(text)?.range?.first ?: throw ReadProblem.NothingFound("Nothing to download was found in this link.")
         val root = runCatching { json.parseToJsonElement(text.substring(start).trim()).jsonObject }
@@ -55,16 +56,20 @@ object YtDlpJson {
             val fits = videos.filter { bucket(quality(it)) == h }
             if (fits.isEmpty()) continue
             val best = fits.maxBy { (it.num("tbr") ?: 0.0) }
-            // The exact files for this quality, for MP4 (H.264/H.265 + AAC) and for WEBM (VP9 + Opus),
-            // so the download is the quality you picked (no guessing later).
-            val mp4 = pick(fits, bestAac) { isMp4Video(it) }
-            val webm = pick(fits, bestOpus) { isWebmVideo(it) }
-            val chosen = mp4 ?: webm
+            // The exact files for this quality. MP4: H.264/H.265 + AAC. WEBM: VP9 + Opus. Facebook and Instagram
+            // send their sharpest videos only as VP9 or AV1 with AAC sound: VP9 is saved as WEBM with the sound
+            // converted to Opus, AV1 as MP4 where the phone can (Android 14+).
+            val mp4Pair = pick(fits, bestAac) { isMp4Video(it) }
+            val vp9Pair = pick(fits, bestOpus) { isWebmVideo(it) } ?: pick(fits, bestAac) { isWebmVideo(it) }
+            val av1Pair = if (av1Mp4) pick(fits, bestAac) { it.str("vcodec")?.startsWith("av01") == true } else null
+            val mp4 = mp4Pair ?: av1Pair ?: vp9Pair
+            val webm = vp9Pair ?: mp4
+            val chosen = mp4
             val video = chosen?.first ?: best
             val audio = chosen?.second
             val hasOwnAudio = video.str("acodec").let { it != null && it != "none" }
             val size = sizeOf(video, duration)?.let { v -> if (hasOwnAudio) v else v + (audio?.let { sizeOf(it, duration) } ?: bestAudioSize) }
-            byHeight[h] = VideoOption(h, size, detail = codecName(video.str("vcodec")), mp4 = (mp4 ?: webm)?.let(::selector), webm = (webm ?: mp4)?.let(::selector))
+            byHeight[h] = VideoOption(h, size, detail = codecName(video.str("vcodec")), mp4 = mp4?.let(::selector), webm = webm?.let(::selector))
         }
         // Qualities that can't be saved as one file (like VP9 video with only AAC sound) are left out when others can.
         val reachable = byHeight.filterValues { it.mp4 != null }
@@ -78,8 +83,13 @@ object YtDlpJson {
             if (best != null || entry.str("vcodec").let { it != null && it != "none" } || entry.int("height") != null) {
                 val h = best?.let { quality(it) }?.takeIf { it > 0 } ?: 0
                 val id = best?.str("format_id")
-                byHeight[h] = VideoOption(h, best?.let { sizeOf(it, duration) } ?: sizeOf(entry, duration), detail = codecName(best?.str("vcodec") ?: entry.str("vcodec")), mp4 = id, webm = id)
+                // Size and type of this very file; the entry's own values describe another file when there are formats.
+                byHeight[h] = VideoOption(h, sizeOf(best ?: entry, duration), detail = codecName((best ?: entry).str("vcodec")), mp4 = id, webm = id)
             }
+        } else if (site == Site.FACEBOOK && !byHeight.containsKey(0)) {
+            // Facebook's ready-made HD file: an MP4 with sound that plays everywhere, but Facebook doesn't say its size.
+            formats.firstOrNull { it.str("format_id") == "hd" && it.int("height") == null }
+                ?.let { byHeight[0] = VideoOption(0, sizeOf(it, duration), detail = "MP4 with sound", mp4 = "hd", webm = "hd") }
         }
         val hasAudio = audioOnly.isNotEmpty() || formats.any { it.str("acodec").let { a -> a != null && a != "none" } } ||
             entry.str("acodec").let { it != null && it != "none" }
@@ -153,7 +163,8 @@ object YtDlpJson {
             val q = quality(f)
             val codec = f.str("vcodec")
             if (withSound) out += VideoVariant(q, f.str("url")!!, null, codec) to (f.num("tbr") ?: 0.0) + 0.5
-            else if (audio != null && isMp4Video(f)) out += VideoVariant(q, f.str("url")!!, audio.str("url"), codec) to (f.num("tbr") ?: 0.0)
+            // Video-only files are joined with the sound after download (VP9 with the sound converted to Opus).
+            else if (audio != null) out += VideoVariant(q, f.str("url")!!, audio.str("url"), codec) to (f.num("tbr") ?: 0.0) - codecRank(codec)
         }
         return out.sortedWith(compareByDescending<Pair<VideoVariant, Double>> { it.first.height }.thenByDescending { it.second })
             .map { it.first }.distinctBy { bucket(it.height) }
@@ -190,6 +201,15 @@ object YtDlpJson {
     private fun isWebmVideo(f: JsonObject): Boolean {
         val c = f.str("vcodec")?.lowercase() ?: return f.str("ext") == "webm"
         return c.startsWith("vp9") || c.startsWith("vp09") || c.startsWith("vp8")
+    }
+
+    /** At the same size: H.264 first (plays everywhere, joins without converting), then H.265, VP9, AV1. */
+    private fun codecRank(c: String?): Double = when {
+        c == null -> 0.0
+        c.startsWith("avc") || c.startsWith("h264") -> 0.0
+        c.startsWith("hev") || c.startsWith("hvc") -> 1.0
+        c.startsWith("vp9") || c.startsWith("vp09") -> 2.0
+        else -> 1_000_000.0
     }
 
     private fun isAac(f: JsonObject) = f.str("ext") == "m4a" || f.str("acodec")?.startsWith("mp4a") == true || f.str("acodec") == "aac"

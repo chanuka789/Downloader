@@ -89,7 +89,7 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
         } catch (e: YoutubeDLException) {
             throw YtDlpErrors.classify(e.message ?: "", site, signedIn = cookieFile != null)
         }
-        val preview = YtDlpJson.parse(res.out, url, site)
+        val preview = YtDlpJson.parse(res.out, url, site, av1Mp4 = android.os.Build.VERSION.SDK_INT >= 34)
         val saved = runCatching {
             val dir = File(context.cacheDir, "info").apply { mkdirs() }
             val start = res.out.indexOf('{')

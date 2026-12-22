@@ -152,14 +152,16 @@ class StoryAccountTest {
                "video_dash_manifest":${kotlinx.serialization.json.JsonPrimitive(dashManifest).toString()}}""",
         ).jsonObject
         val item = InstagramParse.items(m).single()
-        // VP9 can't be joined with AAC sound on the phone, so the best is the 1080p H.264 file plus its sound.
-        assertEquals(listOf(1080, 720, 540, 480), item.variants.map { it.height })
-        assertEquals("https://cdn/v1080.mp4?a=1&b=2", item.variants[0].url)
-        assertEquals("https://cdn/a.m4a?x=1&y=2", item.variants[0].audioUrl)
+        // The sharpest is VP9 (joined with the sound converted to Opus), then 1080p H.264 plus its sound.
+        assertEquals(listOf(1440, 1080, 720, 540, 480), item.variants.map { it.height })
+        assertEquals("https://cdn/vp9.mp4", item.variants[0].url)
+        assertEquals("https://cdn/v1080.mp4?a=1&b=2", item.variants[1].url)
+        assertEquals("https://cdn/a.m4a?x=1&y=2", item.variants[1].audioUrl)
         // 720p only exists as one file with sound: no joining needed.
-        assertEquals(null, item.variants[1].audioUrl)
+        assertEquals(null, item.variants[2].audioUrl)
         assertEquals(item.variants[0].url, item.url)
-        assertEquals(1080, item.variantFor(0)?.height)
+        assertEquals(1440, item.variantFor(0)?.height)
+        assertEquals(1080, item.variantFor(1080)?.height)
         assertEquals(720, item.variantFor(720)?.height)
         assertEquals(480, item.variantFor(144)?.height)
     }

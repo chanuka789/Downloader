@@ -39,6 +39,15 @@ fun MediaItem.variantFor(height: Int): VideoVariant? {
     return variants.firstOrNull { it.height <= height + 8 } ?: variants.last()
 }
 
+/**
+ * The option to start with for a wanted quality: that height or the nearest lower one, else the lowest there is.
+ * Height 0 (a file whose size the site doesn't tell) is used only when there is nothing else.
+ */
+fun List<VideoOption>.heightFor(wanted: Int): Int {
+    val known = filter { it.height > 0 }
+    return (known.firstOrNull { it.height <= wanted } ?: known.lastOrNull())?.height ?: 0
+}
+
 enum class EngineKind { YTDLP, DIRECT }
 
 /** What Fitch found behind a link, shown in the popup. */

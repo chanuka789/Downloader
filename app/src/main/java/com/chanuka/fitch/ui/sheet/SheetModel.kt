@@ -13,6 +13,7 @@ import com.chanuka.fitch.engine.Mode
 import com.chanuka.fitch.engine.Preview
 import com.chanuka.fitch.engine.ReadProblem
 import com.chanuka.fitch.engine.Site
+import com.chanuka.fitch.engine.heightFor
 import com.chanuka.fitch.engine.sizeText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -114,7 +115,7 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
     private fun applyChoice(p: Preview, c: Choice) {
         if (p.engine == EngineKind.DIRECT) return
         mode = if (c.mode == "AUDIO" || p.videoOptions.isEmpty()) Mode.AUDIO else Mode.VIDEO
-        height = p.videoOptions.firstOrNull { it.height <= c.height }?.height ?: p.videoOptions.lastOrNull()?.height ?: 0
+        height = p.videoOptions.heightFor(c.height)
         container = c.container
         audioFormat = p.audioOptions.firstOrNull { it.format == c.audioFormat }?.format ?: p.audioOptions.firstOrNull()?.format ?: c.audioFormat
     }
@@ -130,7 +131,7 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
         if (p.engine == EngineKind.DIRECT) { mode = Mode.PHOTO; height = directQualities(p).firstOrNull() ?: 0; return }
         mode = if (p.videoOptions.isEmpty() || c.mode == "AUDIO") Mode.AUDIO else Mode.VIDEO
         // The saved height, or the nearest lower one this video has.
-        height = p.videoOptions.firstOrNull { it.height <= c.height }?.height ?: p.videoOptions.lastOrNull()?.height ?: 0
+        height = p.videoOptions.heightFor(c.height)
         container = c.container
         audioFormat = p.audioOptions.firstOrNull { it.format == c.audioFormat }?.format ?: p.audioOptions.firstOrNull()?.format ?: c.audioFormat
         bitrate = c.bitrate
@@ -172,7 +173,7 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
             listOfNotNull(ph.takeIf { it > 0 }?.let { "$it photo" + if (it > 1) "s" else "" }, vi.takeIf { it > 0 }?.let { "$it video" + (if (it > 1) "s" else "") + q }).joinToString(", ")
         }
         mode == Mode.AUDIO -> audioFormat + (p.audioOptions.firstOrNull { it.format == audioFormat }?.kbps?.let { " · $it kbps" } ?: "")
-        else -> "${if (height > 0) "${height}p" else "Best"} · $container"
+        else -> "${if (height > 0) "${height}p" else if (p.videoOptions.size > 1) "HD file" else "Best"} · $container"
     }
 
     fun download() {

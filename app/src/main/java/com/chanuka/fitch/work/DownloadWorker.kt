@@ -37,6 +37,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val repo = Repo.get(context)
     private val dao = repo.db.downloads()
     private var lastWrite = 0L
+    /** The chosen quality couldn't be saved and another one was: always said on the "Saved" card. */
+    private var otherQuality = false
 
     override suspend fun doWork(): Result {
         val id = inputData.getLong(JOB_ID, -1)
@@ -96,10 +98,22 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val title = if (request.title.startsWith("http")) media.first().nameWithoutExtension.substringBefore(" [").substringBeforeLast(".f").ifBlank { "Download" } else null
                 if (title != null) dao.rename(id, title)
                 val niceBase = if (title != null) baseName(request.copy(title = title)) else base
-                val outputs = finish(id, media, work, request)
+                var outputs = finish(id, media, work, request)
+                if (outputs.size == 2 && request.mode == "VIDEO" && request.formatId != null) {
+                    // These two couldn't be joined on this phone: get the site's best single file (video with sound) instead.
+                    dao.note(id, "Getting a single-file version…")
+                    otherQuality = true
+                    work.listFiles()?.forEach { it.deleteRecursively() }
+                    cookieFile = if (request.useSignIn) repo.sessions.cookieFile(request.site, processId) else null
+                    val again = repo.engines.download(request.copy(formatId = "b[ext=mp4]/b", turbo = false), work, cookieFile, ua, processId, progress)
+                    cookieFile?.delete(); cookieFile = null
+                    val one = again.filter { it.extension.lowercase() !in setOf("jpg", "jpeg", "webp", "png", "json", "vtt", "srt", "part", "ytdl") }.ifEmpty { again }
+                    outputs = finish(id, one, work, request)
+                }
                 outputs.forEachIndexed { i, f -> saved += repo.saver.save(f, request.site, if (outputs.size > 1) "$niceBase ${i + 1}" else niceBase) }
             }
             dao.done(id, repo.json.encodeToString(ListSerializer(SavedFile.serializer()), saved))
+            if (otherQuality) dao.setStatus(id, Status.DONE.name, "The quality you picked couldn't be saved on this phone, so another one was saved.")
             request.infoJson?.let { File(it).delete() }
             val size = saved.sumOf { it.size }
             Notifier.done(applicationContext, id, "Saved · ${sizeText(size)}", job.title, saved.firstOrNull()?.uri, saved.firstOrNull()?.mime)
@@ -143,6 +157,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             try {
                 if (v.audioUrl == null) {
                     DirectDownload.fetch(v.url, f, repo.userAgent) { done, size -> step(if (size > 0) done.toFloat() / size else 0f, size) }
+                    if (n > 0) otherQuality = true
                     return f
                 }
                 val video = File(work, "item_${i}_${n}_v.mp4")
@@ -150,8 +165,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 DirectDownload.fetch(v.url, video, repo.userAgent) { done, size -> step(if (size > 0) 0.85f * done / size else 0f, size) }
                 DirectDownload.fetch(v.audioUrl, audio, repo.userAgent) { done, size -> step(0.85f + if (size > 0) 0.15f * done / size else 0f, size) }
                 dao.note(id, "Joining video and audio…")
-                val joined = Merger.join(listOf(video, audio), File(work, "item_${i}_${n}_joined"))
+                val joined = Merger.joinAny(video, audio, File(work, "item_${i}_${n}_joined"))
                 video.delete(); audio.delete()
+                if (n > 0) otherQuality = true
                 return joined
             } catch (e: CancellationException) {
                 throw e
@@ -173,8 +189,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val videoOnly = media.indices.firstOrNull { t[it].video != null && t[it].audio == null }
             val audioOnly = media.indices.firstOrNull { t[it].video == null && t[it].audio != null }
             if (videoOnly != null && audioOnly != null) {
-                dao.note(id, "Joining video and audio…")
-                return runCatching { listOf(Merger.join(listOf(media[videoOnly], media[audioOnly]), File(work, "joined"))) }.getOrElse { media }
+                val convert = Merger.needsOpus(t[videoOnly].video, t[audioOnly].audio)
+                dao.note(id, if (convert) "Joining video and audio (converting the sound)…" else "Joining video and audio…")
+                return runCatching { listOf(Merger.joinAny(media[videoOnly], media[audioOnly], File(work, "joined"))) }.getOrElse { media }
             }
         }
         if (media.size == 1 && request.mode == "AUDIO" && media[0].extension.lowercase() == "webm") {

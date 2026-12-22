@@ -9,6 +9,7 @@ import com.chanuka.fitch.engine.ReadProblem
 import com.chanuka.fitch.engine.Site
 import com.chanuka.fitch.engine.YtDlpJson
 import com.chanuka.fitch.engine.audioSize
+import com.chanuka.fitch.engine.heightFor
 import com.chanuka.fitch.engine.sizeText
 import com.chanuka.fitch.storage.FileNames
 import org.junit.Assert.assertEquals
@@ -241,4 +242,66 @@ class FastReadTest {
     private fun ytJson() = """{"id":"a","title":"t","duration":100,"formats":[
         {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","filesize":1000},
         {"format_id":"137","ext":"mp4","vcodec":"avc1","acodec":"none","height":1080,"filesize":9000}]}"""
+
+    // A real Facebook answer (Dec 2026): sharp files are VP9 or AV1 video-only with AAC sound; "sd"/"hd" have no size info.
+    private val fbJson = """{"id":"f","title":"t","duration":28,"formats":[
+      {"format_id":"946537014817549a","ext":"m4a","vcodec":"none","acodec":"mp4a.40.5","tbr":45.5,"url":"https://v/a.m4a","protocol":"https"},
+      {"format_id":"sd","ext":"mp4","url":"https://v/sd.mp4","protocol":"https"},
+      {"format_id":"hd","ext":"mp4","url":"https://v/hd.mp4","protocol":"https"},
+      {"format_id":"741818234911414v","ext":"mp4","vcodec":"vp09.00.21.08","acodec":"none","width":360,"height":640,"tbr":284.7,"url":"https://v/360.mp4","protocol":"https"},
+      {"format_id":"2101075653735394v","ext":"mp4","vcodec":"vp09.00.31.08","acodec":"none","width":720,"height":1280,"tbr":1212,"url":"https://v/720.mp4","protocol":"https"},
+      {"format_id":"555v","ext":"mp4","vcodec":"av01.0.08M.08","acodec":"none","width":1080,"height":1920,"tbr":2500,"url":"https://v/1080av1.mp4","protocol":"https"}
+    ]}"""
+
+    @Test fun facebookVp9IsOfferedInItsRealQuality() {
+        val p = YtDlpJson.parse(fbJson, "u", Site.FACEBOOK)
+        // AV1 needs Android 14 to be saved: left out here. VP9 qualities are offered (saved as WEBM).
+        assertEquals(listOf(720, 360, 0), p.videoOptions.map { it.height })
+        // Facebook's own HD file is offered too, with no made-up size.
+        assertEquals("hd", p.videoOptions[2].mp4)
+        assertEquals(null, p.videoOptions[2].sizeBytes)
+        assertEquals("2101075653735394v+946537014817549a", p.videoOptions[0].mp4)
+        assertEquals("VP9", p.videoOptions[0].detail)
+        val p14 = YtDlpJson.parse(fbJson, "u", Site.FACEBOOK, av1Mp4 = true)
+        assertEquals(listOf(1080, 720, 360, 0), p14.videoOptions.map { it.height })
+        assertEquals("555v+946537014817549a", p14.videoOptions[0].mp4)
+        assertEquals("AV1", p14.videoOptions[0].detail)
+    }
+
+    @Test fun av1OnlyOnOlderPhonesShowsNoWrongSize() {
+        // The reported case: "Best · AV1 · 11.3 MB" was shown, but the 5.5 MB "hd" file was saved.
+        val p = YtDlpJson.parse("""{"id":"f","title":"t","duration":28,"vcodec":"av01.0.08M.08","height":1920,"filesize_approx":11300000,"formats":[
+          {"format_id":"a","ext":"m4a","vcodec":"none","acodec":"mp4a.40.5","tbr":45,"url":"https://v/a"},
+          {"format_id":"hd","ext":"mp4","url":"https://v/hd.mp4"},
+          {"format_id":"v","ext":"mp4","vcodec":"av01.0.08M.08","acodec":"none","width":1080,"height":1920,"tbr":3000,"url":"https://v/v"}]}""", "u", Site.FACEBOOK)
+        assertEquals("hd", p.videoOptions.single().mp4)
+        assertEquals(null, p.videoOptions.single().sizeBytes)
+        assertFalse(p.videoOptions.single().detail == "AV1")
+    }
+
+    @Test fun startingQualityIsNeverTheLowestByMistake() {
+        val o = YtDlpJson.parse(fbJson, "u", Site.FACEBOOK, av1Mp4 = true).videoOptions
+        assertEquals(1080, o.heightFor(com.chanuka.fitch.data.Choice(height = 0).normal().height))
+        assertEquals(720, o.heightFor(720))
+        assertEquals(360, o.heightFor(144))
+        assertEquals(0, o.filter { it.height == 0 }.heightFor(1080))
+    }
+
+    @Test fun resamplerKeepsLengthAndChannels() {
+        val r = com.chanuka.fitch.storage.Resampler(44_100, 48_000, 2)
+        var outFrames = 0
+        // One second of stereo sound, fed in uneven pieces.
+        val piece = ShortArray(2 * 1000) { (it / 2 * 7).toShort() }
+        var inFrames = 0
+        while (inFrames < 44_100) {
+            val n = minOf(1000, 44_100 - inFrames)
+            outFrames += r.process(piece.copyOf(n * 2)).size / 2
+            inFrames += n
+        }
+        assertTrue("got $outFrames frames", outFrames in 47_950..48_050)
+        // Six channels become two.
+        val six = com.chanuka.fitch.storage.Resampler(48_000, 48_000, 6)
+        assertEquals(2, six.outChannels)
+        assertEquals(200, six.process(ShortArray(600)).size)
+    }
 }

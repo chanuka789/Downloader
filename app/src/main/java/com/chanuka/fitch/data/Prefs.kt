@@ -37,6 +37,8 @@ data class Settings(
 
 /** Older versions offered MP3 and MKV, which need FFmpeg: they become M4A and MP4. */
 fun Choice.normal(): Choice = copy(
+    // "Best" / "HD file" was saved as 0, which then picked the lowest quality of the next video.
+    height = if (height > 0) height else 1080,
     audioFormat = if (audioFormat == "OPUS") "OPUS" else "M4A",
     container = if (container == "WEBM") "WEBM" else "MP4",
 )

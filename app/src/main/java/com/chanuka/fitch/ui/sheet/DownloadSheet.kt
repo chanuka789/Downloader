@@ -215,7 +215,7 @@ private fun ColumnScope.Ready(model: SheetModel, p: Preview, onClose: () -> Unit
                     if (best != null && best > 0) Text("Best for your phone: ${best}p", style = MaterialTheme.typography.bodySmall, color = c.soft)
                 }
                 Grid(p.videoOptions, columns = 3) { o ->
-                    OptionChip(if (o.height > 0) "${o.height}p" else "Best", sizeText(o.sizeBytes).replace("size unknown", "—"), model.height == o.height, { model.height = o.height }, Modifier.fillMaxWidth())
+                    OptionChip(if (o.height > 0) "${o.height}p" else if (p.videoOptions.size > 1) "HD file" else "Best", sizeText(o.sizeBytes).replace("size unknown", "—"), model.height == o.height, { model.height = o.height }, Modifier.fillMaxWidth())
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -224,8 +224,8 @@ private fun ColumnScope.Ready(model: SheetModel, p: Preview, onClose: () -> Unit
                     listOf("MP4", "WEBM").forEach { f -> FormatPill(f, model.container == f) { model.container = f } }
                 }
                 val codec = p.videoOptions.firstOrNull { it.height == model.height }?.detail
-                if (model.container == "MP4" && (codec == "VP9" || codec == "AV1") && model.height > 1080) Text(
-                    "${p.site.label} has no MP4 above 1080p, so this one saves as WEBM.",
+                if (model.container == "MP4" && codec == "VP9") Text(
+                    "${p.site.label} sends this quality only as VP9, so it saves as WEBM (plays in most video apps).",
                     style = MaterialTheme.typography.bodySmall, color = c.soft,
                 )
             }
@@ -281,7 +281,7 @@ private fun ColumnScope.ItemsPicker(model: SheetModel, p: Preview) {
         }
     }
     Column(Modifier.fillMaxWidth().clip(Fitch.ListShape).background(c.field).border(1.dp, c.cardEdge, Fitch.ListShape).padding(horizontal = 15.dp, vertical = 3.dp)) {
-        InfoRow("Quality", if (qualities.isNotEmpty() && model.height > 0) "Photos original · videos ${model.height}p MP4" else "Original · photos JPG, videos MP4")
+        InfoRow("Quality", if (qualities.isNotEmpty() && model.height > 0) "Photos original · videos up to ${model.height}p" else "Original · photos JPG, videos MP4")
         ThinDivider()
         InfoRow("Saves to", "Download/Fitch/${p.site.folder}")
     }
@@ -357,12 +357,14 @@ private fun Downloading(phase: Phase.Downloading, onClose: () -> Unit, autoClose
     val files = remember(j.files) { runCatching { repo.json.decodeFromString(ListSerializer(SavedFile.serializer()), j.files) }.getOrDefault(emptyList()) }
     when (j.state) {
         Status.DONE -> {
-            LaunchedEffect(Unit) { if (autoClose) { delay(3000); onClose() } }
+            LaunchedEffect(Unit) { if (autoClose) { delay(if (j.error != null) 8000 else 3000); onClose() } }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(42.dp).background(c.goodBg, CircleShape), contentAlignment = Alignment.Center) { Icon(Lucide.Check, null, tint = c.goodInk, modifier = Modifier.size(20.dp)) }
                 Column(Modifier.weight(1f)) {
                     Text("Saved · ${sizeText(files.sumOf { it.size })}", style = MaterialTheme.typography.titleMedium, color = c.ink)
                     Text(files.firstOrNull()?.folder ?: "", style = MaterialTheme.typography.bodySmall, color = c.soft)
+                    // Said when another quality than the picked one had to be saved.
+                    j.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.soft) }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
