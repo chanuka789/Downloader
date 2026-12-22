@@ -220,4 +220,18 @@ class StoryAccountTest {
         assertEquals(2, FacebookParse.stories(page, "777", "S2").items.size)
         assertEquals(0, FacebookParse.stories(page, "777", "no").items.size)
     }
+
+    @Test fun facebookVideoPageGivesOnlyThatVideo() {
+        val page = """<script type="application/json">{"x":[{"id":"999999999","browser_native_hd_url":"https://video.fbcdn.net/other.mp4"},
+          {"id":"1153360677466692","browser_native_sd_url":"https://video.fbcdn.net/sd.mp4","browser_native_hd_url":"https://video.fbcdn.net/hd.mp4"}]}</script>"""
+        assertEquals("https://video.fbcdn.net/hd.mp4", FacebookParse.videoOf(page, "1153360677466692")!!.url)
+        assertEquals(null, FacebookParse.videoOf(page, "5"))
+    }
+
+    @Test fun facebookIsAlwaysReadAsAComputer() {
+        val phone = "Mozilla/5.0 (Linux; Android 17; SM-S938B; wv) Mobile"
+        val S = com.chanuka.fitch.engine.social.SocialHttp
+        assertFalse(S.agentFor(com.chanuka.fitch.engine.Site.FACEBOOK, phone)!!.contains("Mobile"))
+        assertEquals(phone, S.agentFor(com.chanuka.fitch.engine.Site.INSTAGRAM, phone))
+    }
 }

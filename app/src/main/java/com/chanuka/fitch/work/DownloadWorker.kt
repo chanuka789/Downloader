@@ -115,7 +115,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
             } else {
                 cookieFile = if (request.useSignIn) repo.sessions.cookieFile(request.site, processId) else null
-                val ua = if (cookieFile != null) repo.sessions.get(request.site)?.userAgent else null
+                val ua = com.chanuka.fitch.engine.social.SocialHttp.agentFor(request.site, if (cookieFile != null) repo.sessions.get(request.site)?.userAgent else null)
                 val progress: suspend (Float, Long?, String?, Long) -> Unit = { p, total, speed, eta ->
                     report(id, job.title, p * 0.98f, total ?: 0, speed, eta, 0, speed?.let { "${(p * 100).toInt()}% · $it" } ?: "${(p * 100).toInt()}%")
                 }

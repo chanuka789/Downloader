@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 34]
+        api: ["30", "34", "37.0"]
     env:
       FITCH_EMULATOR: "1"
       FITCH_KEYSTORE_PASSWORD: android

@@ -39,7 +39,7 @@ object Links {
         val raw = urlPattern.find(text)?.value ?: return null
         val trimmed = raw.trimEnd('.', ',', ')', ']', '!', ';', '…')
         val https = if (trimmed.startsWith("http://", ignoreCase = true)) "https://" + trimmed.substring(7) else trimmed
-        return runCatching { URI(https).host }.getOrNull()?.takeIf { it.contains('.') }?.let { https }
+        return runCatching { URI(https).host }.getOrNull()?.takeIf { it.contains('.') }?.let { unwrap(https) }
     }
 
     /** Every different web link in a text, for pasting several at once. */
@@ -86,14 +86,14 @@ object Links {
         return when {
             host.endsWith("youtube.com") || host == "youtu.be" -> LinkInfo(url, Site.YOUTUBE)
             host.endsWith("instagram.com") || host == "instagr.am" -> LinkInfo(url, Site.INSTAGRAM, ig = instagram(segs))
-            host.endsWith("facebook.com") || host == "fb.watch" || host == "fb.com" -> LinkInfo(url, Site.FACEBOOK, fb = facebook(host, segs, uri.rawQuery))
+            host.endsWith("facebook.com") || host == "fb.watch" || host == "fb.com" || host == "fb.me" -> LinkInfo(url, Site.FACEBOOK, fb = facebook(host, segs, uri.rawQuery))
             host.endsWith("tiktok.com") -> LinkInfo(url, Site.TIKTOK)
             host == "x.com" || host.endsWith("twitter.com") -> LinkInfo(url, Site.X)
             else -> LinkInfo(url, Site.OTHER)
         }
     }
 
-    private val reserved = setOf("explore", "accounts", "direct", "about", "legal", "developer", "web", "api", "reels", "stories", "p", "reel", "tv", "s")
+    private val reserved = setOf("explore", "accounts", "direct", "about", "legal", "developer", "web", "api", "reels", "stories", "p", "reel", "tv", "s", "share")
 
     internal fun instagram(segs: List<String>): IgLink? {
         if (segs.isEmpty()) return null
@@ -116,9 +116,25 @@ object Links {
         text.removePrefix("highlight:").takeIf { text.startsWith("highlight:") && it.all(Char::isDigit) }
     }.getOrNull()
 
-    /** Facebook's short share links (facebook.com/share/abc) say nothing about what is behind them. /share/r and /share/v are videos. */
-    fun isFacebookShort(url: String): Boolean =
-        Regex("""^https://([a-z]+\.)?facebook\.com/share/(?![rv]/).+""", RegexOption.IGNORE_CASE).containsMatchIn(url)
+    /**
+     * Short links that say nothing sure about what is behind them: facebook.com/share/… (also /v/, /r/, /p/),
+     * fb.watch, fb.me and instagram.com/share/…. Fitch asks the site where they lead before anything else.
+     */
+    fun isShort(url: String): Boolean =
+        Regex("""^https://(([a-z]+\.)?(facebook|instagram)\.com/share/|(www\.)?(fb\.watch|fb\.me|fb\.com|instagr\.am)/).+""", RegexOption.IGNORE_CASE).containsMatchIn(url)
+
+    /** The real address inside a "you are leaving" link (l.facebook.com/l.php?u=…, l.instagram.com, google.com/url). */
+    fun unwrap(url: String): String {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return url
+        val host = uri.host?.lowercase() ?: return url
+        val name = when {
+            host in setOf("l.facebook.com", "lm.facebook.com", "l.instagram.com") -> listOf("u")
+            host.removePrefix("www.") == "google.com" && uri.path == "/url" -> listOf("q", "url")
+            else -> return url
+        }
+        val inner = uri.rawQuery?.split('&')?.firstOrNull { it.substringBefore('=') in name }?.substringAfter('=') ?: return url
+        return runCatching { java.net.URLDecoder.decode(inner, "UTF-8") }.getOrNull()?.let { firstUrl(it) } ?: url
+    }
 
     /** The address without Facebook's tracking parts; for stories also without "view_single", which hides the other stories. */
     fun cleanFacebook(url: String): String {

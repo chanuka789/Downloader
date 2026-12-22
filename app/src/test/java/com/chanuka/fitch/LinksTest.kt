@@ -46,9 +46,13 @@ class LinksTest {
     }
 
     @Test fun facebookShortLinks() {
-        assertTrue(Links.isFacebookShort("https://www.facebook.com/share/1AUvLjZt2w/"))
-        assertTrue(Links.isFacebookShort("https://www.facebook.com/share/p/abc/"))
-        assertFalse(Links.isFacebookShort("https://www.facebook.com/share/r/abc/"))
+        listOf("https://www.facebook.com/share/1AUvLjZt2w/", "https://www.facebook.com/share/p/abc/", "https://www.facebook.com/share/v/1Z2MX1HGLn/",
+            "https://www.facebook.com/share/r/abc/?mibextid=x", "https://m.facebook.com/share/abc", "https://fb.watch/abc/", "https://fb.me/abc",
+            "https://www.instagram.com/share/reel/BAabc/", "https://www.instagram.com/share/BAabc").forEach { assertTrue(it, Links.isShort(it)) }
+        listOf("https://www.facebook.com/reel/1153360677466692/", "https://www.facebook.com/watch/?v=1", "https://www.instagram.com/reel/Cx/", "https://notfacebook.com.evil.com/share/v/1").forEach { assertFalse(it, Links.isShort(it)) }
+        assertEquals("https://www.facebook.com/reel/1153360677466692/", Links.cleanFacebook("https://www.facebook.com/reel/1153360677466692/?rdid=m3&share_url=https%3A%2F%2Fx"))
+        assertEquals("https://youtu.be/abc", Links.firstUrl("https://l.facebook.com/l.php?u=https%3A%2F%2Fyoutu.be%2Fabc&h=AT0"))
+        assertNull(Links.instagram(listOf("share")))
         val story = Links.cleanFacebook("https://www.facebook.com/stories/105/UzpfSQ==/?view_single=1&rdid=x")
         assertEquals("https://www.facebook.com/stories/105/UzpfSQ==/", story)
         assertEquals(FbKind.STORY, Links.parse(story)!!.fb)

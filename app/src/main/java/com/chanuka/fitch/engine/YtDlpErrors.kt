@@ -33,6 +33,8 @@ object YtDlpErrors {
                 ReadProblem.SignInNeeded(site, "${site.label} wants you to sign in again. Open Accounts in Fitch and sign in.", detail)
             has("sign in to confirm") -> ReadProblem.Failed("${site.label} wants to check you're not a bot. Update the engine in Settings and try again later.", detail)
             has("private video", "this video is private") -> ReadProblem.NothingFound("This video is private.", detail)
+            social && has("unsupported url", "cannot parse data") ->
+                ReadProblem.Failed("${site.label} didn't give Fitch this video. Open it in the ${site.label} app and share it again.", detail)
             has("unsupported url") -> ReadProblem.NothingFound("Fitch can't download from this link.", detail)
             // The bare address of a stream, copied from a browser tab: sites only let their own page use it.
             isStream(url) && has("http error 4", "unable to download", "forbidden") ->

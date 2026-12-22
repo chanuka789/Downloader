@@ -43,6 +43,19 @@ class Facebook(private val http: SocialHttp) {
         )
     }
 
+    /** The one video of a reel or video page, in the best quality the page holds. */
+    fun video(url: String): Preview {
+        val page = http.getText(toWww(url), mapOf(
+            "Accept" to "text/html,application/xhtml+xml", "Sec-Fetch-Mode" to "navigate", "Sec-Fetch-Dest" to "document", "Sec-Fetch-Site" to "none",
+        ))
+        val item = FacebookParse.videoOf(page, Regex("""\d{8,}""").findAll(url.substringAfter("facebook.com")).lastOrNull()?.value)
+            ?: throw ReadProblem.NothingFound("No video was found on this page.", FacebookParse.about(page))
+        return Preview(
+            url = url, site = Site.FACEBOOK, title = FacebookParse.title(page) ?: "Facebook video", author = FacebookParse.owner(page),
+            thumbnail = item.thumb, durationSec = item.durationSec, engine = EngineKind.DIRECT, items = listOf(item), kindLine = "Video", usedSignIn = http.cookie("c_user") != null,
+        )
+    }
+
     /** Every story of the person, with the shared one ticked. */
     private fun story(page: String, url: String): Preview {
         val (account, storyId) = Links.facebookStory(url)
@@ -135,6 +148,20 @@ object FacebookParse {
         }
     }
 
+    /** The video with this number, from the page's data. Pages hold suggested videos too, so without a match nothing is taken. */
+    fun videoOf(page: String, id: String?): MediaItem? {
+        if (id == null) return null
+        var found: MediaItem? = null
+        Regex("""<script type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL).findAll(page)
+            .map { it.groupValues[1] }.filter { id in it && videoKeys.any { k -> k in it } }
+            .forEach { t ->
+                runCatching { lenientJson.parseToJsonElement(t) }.getOrNull()?.let { root ->
+                    walk(root) { o -> if (found == null && (o.str("id") == id || o.str("video_id") == id)) storyItem(o)?.takeIf { it.isVideo }?.let { found = it.copy(id = id) } }
+                }
+            }
+        return found
+    }
+
     /** What the page was, in numbers only (nothing personal), for Show details. */
     fun about(page: String): String = "page of ${page.length} characters; " +
         listOf("unified_stories", "story_bucket_owner", "browser_native_hd_url", "browser_native_sd_url", "playable_url", "\"image\"", "login_form")
@@ -179,5 +206,8 @@ object FacebookParse {
 
     private fun unescape(quoted: String): String? = runCatching { (lenientJson.parseToJsonElement(quoted) as JsonPrimitive).contentOrNull }.getOrNull()
 
-    private fun htmlDecode(s: String) = s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#039;", "'").replace("&#x27;", "'").replace("&lt;", "<").replace("&gt;", ">")
+    private fun htmlDecode(s: String) = Regex("&#(x[0-9a-fA-F]+|[0-9]+);").replace(s) { m ->
+        val n = m.groupValues[1]
+        runCatching { String(Character.toChars(if (n[0] == 'x') n.drop(1).toInt(16) else n.toInt())) }.getOrDefault(m.value)
+    }.replace("&amp;", "&").replace("&quot;", "\"").replace("&#039;", "'").replace("&#x27;", "'").replace("&lt;", "<").replace("&gt;", ">")
 }

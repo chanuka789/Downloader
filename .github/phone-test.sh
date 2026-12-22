@@ -62,6 +62,18 @@ ui | grep -q "M4A" && { echo "::error::A video was saved as sound"; fail=1; }
 adb shell am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://www.youtube.com/watch?v=jNQXAC9IVRw" -n com.chanuka.fitch/.share.ShareActivity
 shot youtube 25
 if ui | grep -q "Quality"; then tap "Download" >/dev/null || adb shell input swipe 500 1500 500 600; shot youtube2 3; fi
+# A real Facebook share link. Facebook may ask GitHub's computers to sign in, so this one only reports.
+adb shell input keyevent BACK
+adb shell am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://www.facebook.com/share/v/1Z2MX1HGLn/" -n com.chanuka.fitch/.share.ShareActivity
+for _ in $(seq 1 20); do ui | grep -qE 'text="(Download|Try again|Sign in)"' && break; sleep 2; done
+shot facebook 1
+x=$(ui)
+if grep -q 'text="Download"' <<< "$x"; then
+  echo "facebook qualities: $(grep -oE 'text="([0-9]+p|HD file)"' <<< "$x" | sort -u | tr '\n' ' ')"
+  tap Download; for _ in $(seq 1 45); do ui | grep -q 'text="Saved' && break; sleep 2; done; shot facebook-saved 0
+  echo "facebook result: $(ui | grep -oE 'text="(Saved[^"]*|Download failed|The quality[^"]*)"' | tr '\n' ' ')"
+  adb shell 'ls -la /sdcard/Download/Fitch/Facebook' 2>/dev/null
+else echo "facebook: $(grep -oE 'text="[^"]{12,}"' <<< "$x" | tail -4 | tr '\n' ' ')"; fi
 adb logcat -b crash -d > shots/crash.txt
 adb logcat -d | grep "ANR in com.chanuka.fitch" >> shots/crash.txt
 if grep -q "com.chanuka.fitch" shots/crash.txt; then echo "::error::Fitch crashed"; cat shots/crash.txt; fail=1; fi
