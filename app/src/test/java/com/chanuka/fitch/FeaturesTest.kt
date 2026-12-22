@@ -83,6 +83,15 @@ class FeaturesTest {
         assertTrue(YtDlpJson.parse("""{"id":"h","title":"h","ext":"mp3","direct":true,"url":"https://e/h.mp3"}""", "u", Site.OTHER).videoOptions.isEmpty())
     }
 
+    @Test fun realSizesAndCleanTitles() {
+        val p = Preview("u", Site.FACEBOOK, "t", null, null, null, EngineKind.YTDLP, videoOptions = listOf(
+            VideoOption(1080, 344, "VP9", mp4 = "v+a"), VideoOption(720, 181, "VP9", mp4 = "w+a"), VideoOption(0, null, "MP4", mp4 = "hd")))
+        assertEquals(listOf(189L, 181L, 84L), RealSizes.apply(p, mapOf("v" to 184L, "a" to 5L, "hd" to 84L)).videoOptions.map { it.sizeBytes })
+        assertEquals("Song name", YtDlpJson.cleanTitle("6.5K views · 2.6K reactions | Song name"))
+        assertEquals("100 views of Colombo", YtDlpJson.cleanTitle("100 views of Colombo"))
+        assertEquals(mapOf("1" to "https://a"), YtDlpJson.addresses("WARNING: x\n{\"formats\":[{\"format_id\":\"1\",\"url\":\"https://a\"}]}"))
+    }
+
     @Test fun newerVersion() {
         assertTrue(Updates.isNewer("1.10.0", "1.9.9")); assertFalse(Updates.isNewer("1.5.0", "1.5.0")); assertFalse(Updates.isNewer("", "1.5.0"))
     }

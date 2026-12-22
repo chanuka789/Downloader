@@ -51,7 +51,7 @@ class Facebook(private val http: SocialHttp) {
         val item = FacebookParse.videoOf(page, Regex("""\d{8,}""").findAll(url.substringAfter("facebook.com")).lastOrNull()?.value)
             ?: throw ReadProblem.NothingFound("No video was found on this page.", FacebookParse.about(page))
         return Preview(
-            url = url, site = Site.FACEBOOK, title = FacebookParse.title(page) ?: "Facebook video", author = FacebookParse.owner(page),
+            url = url, site = Site.FACEBOOK, title = FacebookParse.title(page)?.let(com.chanuka.fitch.engine.YtDlpJson::cleanTitle) ?: "Facebook video", author = FacebookParse.owner(page),
             thumbnail = item.thumb, durationSec = item.durationSec, engine = EngineKind.DIRECT, items = listOf(item), kindLine = "Video", usedSignIn = http.cookie("c_user") != null,
         )
     }

@@ -70,6 +70,7 @@ shot facebook 1
 x=$(ui)
 b=$(grep -oE 'text="Download( · [^"]*)?"' <<< "$x" | head -1 | sed 's/text="//;s/"$//')
 if [ -n "$b" ]; then
+  echo "facebook button: $b"
   adb shell input swipe 500 1500 500 300; sleep 1  # the button is below a long list of choices
   echo "facebook qualities: $(grep -oE 'text="([0-9]+p|HD file)"' <<< "$x" | sort -u | tr '\n' ' ')"
   tap "$b"; sleep 4

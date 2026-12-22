@@ -92,6 +92,7 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
             throw YtDlpErrors.classify(e.message ?: "", site, signedIn = cookieFile != null, url = url)
         }
         val preview = YtDlpJson.parse(res.out, url, site, av1Mp4 = PhoneCan.av1Mp4)
+            .let { if (site == Site.FACEBOOK) RealSizes.of(it, YtDlpJson.addresses(res.out)) else it }
         val saved = runCatching {
             val dir = File(context.cacheDir, "info").apply { mkdirs() }
             val start = res.out.indexOf('{')

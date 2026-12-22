@@ -109,7 +109,7 @@ object YtDlpJson {
             audioOptions = audioOptions,
             url = url,
             site = site,
-            title = entry.str("title")?.takeIf { it.isNotBlank() } ?: entry.str("description")?.take(80) ?: "Untitled",
+            title = entry.str("title")?.takeIf { it.isNotBlank() }?.let { if (site == Site.FACEBOOK) cleanTitle(it) else it } ?: entry.str("description")?.take(80) ?: "Untitled",
             author = entry.str("uploader") ?: entry.str("channel") ?: entry.str("uploader_id"),
             thumbnail = entry.str("thumbnail") ?: (entry["thumbnails"] as? JsonArray)?.lastOrNull()?.jsonObject?.str("url"),
             durationSec = duration,
@@ -132,6 +132,17 @@ object YtDlpJson {
             .map { SubtitleOption("auto:$it", name(it.removeSuffix("-orig"), null) + " (automatic)") }
         return written + made
     }
+
+    /** The file address of each format, by its number. */
+    fun addresses(text: String): Map<String, String> = runCatching {
+        val root = json.parseToJsonElement(text.substring(Regex("""(?m)^\s*\{""").find(text)!!.range.first).trim()).jsonObject
+        val entry = (root["entries"] as? JsonArray)?.firstOrNull() as? JsonObject ?: root
+        (entry["formats"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { f -> f.str("format_id")?.let { id -> f.str("url")?.let { id to it } } }.toMap()
+    }.getOrDefault(emptyMap())
+
+    /** Facebook puts "6.5K views · 2.6K reactions | " before the real title; it doesn't belong in a file name. */
+    fun cleanTitle(t: String): String =
+        t.replace(Regex("""^\s*[\d.,]+\s?[KMB]? (views|reactions|comments|shares)( · [\d.,]+\s?[KMB]? (views|reactions|comments|shares))*\s*\|\s*"""), "").ifBlank { t }
 
     fun playlist(text: String): Playlist {
         val start = Regex("""(?m)^\s*\{""").find(text)?.range?.first ?: throw ReadProblem.NothingFound("This playlist couldn't be read.")
