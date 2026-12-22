@@ -65,13 +65,22 @@ if ui | grep -q "Quality"; then tap "Download" >/dev/null || adb shell input swi
 # A real Facebook share link. Facebook may ask GitHub's computers to sign in, so this one only reports.
 adb shell input keyevent BACK
 adb shell am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://www.facebook.com/share/v/1Z2MX1HGLn/" -n com.chanuka.fitch/.share.ShareActivity
-for _ in $(seq 1 20); do ui | grep -qE 'text="(Download|Try again|Sign in)"' && break; sleep 2; done
+for _ in $(seq 1 20); do ui | grep -qE 'text="(Download|Download · [^"]*|Try again|Sign in)"' && break; sleep 2; done
 shot facebook 1
 x=$(ui)
-if grep -q 'text="Download"' <<< "$x"; then
+b=$(grep -oE 'text="Download( · [^"]*)?"' <<< "$x" | head -1 | sed 's/text="//;s/"$//')
+if [ -n "$b" ]; then
+  adb shell input swipe 500 1500 500 300; sleep 1  # the button is below a long list of choices
   echo "facebook qualities: $(grep -oE 'text="([0-9]+p|HD file)"' <<< "$x" | sort -u | tr '\n' ' ')"
-  tap Download; for _ in $(seq 1 45); do ui | grep -q 'text="Saved' && break; sleep 2; done; shot facebook-saved 0
-  echo "facebook result: $(ui | grep -oE 'text="(Saved[^"]*|Download failed|The quality[^"]*)"' | tr '\n' ' ')"
+  tap "$b"; sleep 4
+  # The popup closes by itself when done, so the list is watched instead.
+  adb shell am start -W -n com.chanuka.fitch/.MainActivity >/dev/null; tap Downloads
+  for _ in $(seq 1 60); do ui | grep -qE 'text="(Done 2|Failed 1)"' && break; sleep 3; done
+  shot facebook-saved 2
+  echo "facebook result: $(ui | grep -oE 'text="(Done|Failed|Running) [0-9]+"' | tr '\n' ' ')"
+  # What was saved: a joined file must hold both a picture and a sound track.
+  f=$(adb shell 'ls /sdcard/Download/Fitch/Facebook/* 2>/dev/null' | tr -d '\r' | head -1)
+  [ -n "$f" ] && adb exec-out "cat '$f'" > shots/facebook.media && (ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,duration -show_entries format=duration,size -of compact shots/facebook.media || file shots/facebook.media); rm -f shots/facebook.media
   adb shell 'ls -la /sdcard/Download/Fitch/Facebook' 2>/dev/null
 else echo "facebook: $(grep -oE 'text="[^"]{12,}"' <<< "$x" | tail -4 | tr '\n' ' ')"; fi
 adb logcat -b crash -d > shots/crash.txt
