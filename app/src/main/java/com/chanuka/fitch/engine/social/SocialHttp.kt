@@ -27,6 +27,32 @@ class SocialHttp(
 
     fun getText(url: String, headers: Map<String, String> = emptyMap()): String = send(url, headers)
 
+    /**
+     * Where a short link leads, without opening the last page. Only this site's own addresses are followed;
+     * a sign-in page is not followed, so the real address behind it is what comes back.
+     */
+    fun resolve(url: String): String {
+        var at = url
+        val once = client.newBuilder().followRedirects(false).build()
+        repeat(4) {
+            val host = at.toHttpHost()
+            if (!at.startsWith("https://") || !(host == allowedHost || host.endsWith(".$allowedHost"))) return url
+            val req = Request.Builder().url(at).header("User-Agent", if (site == Site.FACEBOOK) DESKTOP_AGENT else userAgent)
+                .header("Accept", "text/html,application/xhtml+xml").header("Sec-Fetch-Mode", "navigate").header("Sec-Fetch-Dest", "document").header("Sec-Fetch-Site", "none")
+                .apply { if (cookies != null) header("Cookie", cookies) }.build()
+            val next = try {
+                once.newCall(req).execute().use { res -> if (res.isRedirect) res.header("Location")?.let { res.request.url.resolve(it)?.toString() } else null }
+            } catch (e: UnknownHostException) {
+                throw ReadProblem.Offline()
+            } catch (e: IOException) {
+                throw ReadProblem.Failed("The connection to ${site.label} failed. Try again.", e.message)
+            } ?: return at
+            if (next.substringBefore('?').let { "/login" in it || "/checkpoint" in it }) return at
+            at = next
+        }
+        return at
+    }
+
     /** Sends a form, the way the site's own pages ask for data. */
     fun postForm(url: String, form: Map<String, String>, headers: Map<String, String>): JsonObject =
         parseJson(send(url, headers, FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()), url)
@@ -34,7 +60,7 @@ class SocialHttp(
     private fun send(url: String, headers: Map<String, String>, form: FormBody? = null): String {
         val host = url.toHttpHost()
         require(url.startsWith("https://") && (host == allowedHost || host.endsWith(".$allowedHost"))) { "Wrong address" }
-        val req = Request.Builder().url(url).header("User-Agent", userAgent).header("Accept-Language", "en-US,en;q=0.9")
+        val req = Request.Builder().url(url).header("User-Agent", if (site == Site.FACEBOOK) DESKTOP_AGENT else userAgent).header("Accept-Language", "en-US,en;q=0.9")
             .apply { if (cookies != null) header("Cookie", cookies) }
             .apply { headers.forEach { (k, v) -> header(k, v) } }
             .apply { if (form != null) post(form) }
@@ -80,6 +106,9 @@ class SocialHttp(
         Regex("\"message\"\\s*:\\s*\"([^\"]{1,120})\"").find(body)?.groupValues?.get(1)
 
     companion object {
+        /** Facebook gives phone browsers an empty page that fills itself later; only computers get the photos and stories in it. */
+        const val DESKTOP_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+
         val defaultClient: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)

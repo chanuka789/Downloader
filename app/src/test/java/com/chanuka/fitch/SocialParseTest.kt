@@ -206,4 +206,18 @@ class StoryAccountTest {
         val v = Json.parseToJsonElement(InstagramParse.storyForm("highlight:5", "7", "L", "D")["variables"]!!).jsonObject
         assertEquals("\"highlight:5\"", v["initial_reel_id"].toString())
     }
+
+    @Test fun facebookStoriesOfTheSharedAccount() {
+        fun photo(id: String, n: Int) = """{"node":{"id":"$id","creation_time":5,"attachments":[{"media":{"__typename":"Photo","previewImage":{"uri":"https://scontent.fbcdn.net/s$n.jpg","width":40,"height":70},"image":{"uri":"https://scontent.fbcdn.net/p$n.jpg","width":1080,"height":1920}}}],"stickers":[{"uri":"https://scontent.fbcdn.net/sticker.png","width":4000,"height":4000}]}}"""
+        val video = """{"node":{"id":"S2=","attachments":[{"media":{"__typename":"Video","playable_duration_in_ms":15000,"browser_native_sd_url":"https://video.fbcdn.net/sd.mp4","browser_native_hd_url":"https://video.fbcdn.net/hd.mp4","image":{"uri":"https://scontent.fbcdn.net/v.jpg"}}}]}}"""
+        val page = """<script type="application/json" data-sjs>{"a":[{"id":"1","unified_stories":{"edges":[${photo("X", 9)}]}},
+          {"id":"105","story_bucket_owner":{"name":"Sachini"},"unified_stories":{"edges":[${photo("S1", 1)},$video]}}]}</script>"""
+        val s = FacebookParse.stories(page, "105", "S2")
+        assertEquals("Sachini", s.owner)
+        assertEquals(listOf("https://scontent.fbcdn.net/p1.jpg", "https://video.fbcdn.net/hd.mp4"), s.items.map { it.url })
+        assertEquals(15.0, s.items[1].durationSec!!, 0.0)
+        // Another account number in the address: the shared story still tells whose list it is. Never someone else's.
+        assertEquals(2, FacebookParse.stories(page, "777", "S2").items.size)
+        assertEquals(0, FacebookParse.stories(page, "777", "no").items.size)
+    }
 }

@@ -5,7 +5,9 @@ import com.chanuka.fitch.engine.IgLink
 import com.chanuka.fitch.engine.Links
 import com.chanuka.fitch.engine.Site
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LinksTest {
@@ -41,6 +43,17 @@ class LinksTest {
         assertEquals(IgLink.Highlight("17890"), Links.parse("https://www.instagram.com/s/aGlnaGxpZ2h0OjE3ODkw?story_media_id=1")!!.ig)
         assertEquals(IgLink.Profile("nimasha.travels"), Links.parse("https://www.instagram.com/nimasha.travels/")!!.ig)
         assertNull(Links.parse("https://www.instagram.com/explore/")!!.ig)
+    }
+
+    @Test fun facebookShortLinks() {
+        assertTrue(Links.isFacebookShort("https://www.facebook.com/share/1AUvLjZt2w/"))
+        assertTrue(Links.isFacebookShort("https://www.facebook.com/share/p/abc/"))
+        assertFalse(Links.isFacebookShort("https://www.facebook.com/share/r/abc/"))
+        val story = Links.cleanFacebook("https://www.facebook.com/stories/105/UzpfSQ==/?view_single=1&rdid=x")
+        assertEquals("https://www.facebook.com/stories/105/UzpfSQ==/", story)
+        assertEquals(FbKind.STORY, Links.parse(story)!!.fb)
+        assertEquals("105" to "UzpfSQ==", Links.facebookStory(story))
+        assertEquals("https://www.facebook.com/photo/?fbid=1", Links.cleanFacebook("https://www.facebook.com/photo/?fbid=1&rdid=x&share_url=y"))
     }
 
     @Test fun facebookKinds() {

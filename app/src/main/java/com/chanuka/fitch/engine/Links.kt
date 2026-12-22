@@ -80,6 +80,24 @@ object Links {
         text.removePrefix("highlight:").takeIf { text.startsWith("highlight:") && it.all(Char::isDigit) }
     }.getOrNull()
 
+    /** Facebook's short share links (facebook.com/share/abc) say nothing about what is behind them. /share/r and /share/v are videos. */
+    fun isFacebookShort(url: String): Boolean =
+        Regex("""^https://([a-z]+\.)?facebook\.com/share/(?![rv]/).+""", RegexOption.IGNORE_CASE).containsMatchIn(url)
+
+    /** The address without Facebook's tracking parts; for stories also without "view_single", which hides the other stories. */
+    fun cleanFacebook(url: String): String {
+        if ("/stories/" in url.substringBefore('?')) return url.substringBefore('?')
+        val q = url.substringAfter('?', "").split('&').filter { it.isNotEmpty() && it.substringBefore('=') !in setOf("rdid", "share_url", "mibextid") }
+        return url.substringBefore('?') + if (q.isEmpty()) "" else "?" + q.joinToString("&")
+    }
+
+    /** The account part and the story part of facebook.com/stories/<account>/<story>/. */
+    fun facebookStory(url: String): Pair<String?, String?> {
+        val segs = url.substringBefore('?').substringAfter("/stories/", "").split('/').filter { it.isNotEmpty() }
+            .map { runCatching { java.net.URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") }.getOrDefault(it) }
+        return segs.getOrNull(0) to segs.getOrNull(1)
+    }
+
     internal fun facebook(host: String, segs: List<String>, query: String?): FbKind {
         val path = segs.joinToString("/").lowercase()
         val q = query?.lowercase() ?: ""

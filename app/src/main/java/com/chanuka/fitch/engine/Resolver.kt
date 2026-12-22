@@ -44,9 +44,11 @@ class Resolver(private val engines: Engines, private val sessions: Sessions, pri
         }
     }
 
-    private suspend fun facebook(link: LinkInfo, processId: String): Preview {
+    private suspend fun facebook(shared: LinkInfo, processId: String): Preview {
         val session = sessions.get(Site.FACEBOOK)
         val http = SocialHttp(Site.FACEBOOK, session?.cookies, session?.userAgent ?: defaultUserAgent)
+        // A short share link can hide a story, a photo or a video: see where it leads first.
+        val link = if (Links.isFacebookShort(shared.url)) Links.parse(Links.cleanFacebook(http.resolve(shared.url))) ?: shared else shared
         return when (link.fb) {
             FbKind.VIDEO -> ytdlp(link, processId)
             FbKind.PHOTO, FbKind.ALBUM, FbKind.STORY -> {
