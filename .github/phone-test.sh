@@ -30,6 +30,16 @@ sleep 3
 ui | grep -q "2 links" || { echo "::error::The share popup did not list the links"; fail=1; }
 shot several
 adb shell input keyevent BACK
+adb shell input keyevent BACK
+# A whole download: share a video file, save it, find it in the gallery.
+adb shell am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/app/src/androidTest/assets/h264.mp4" -n com.chanuka.fitch/.share.ShareActivity
+for _ in $(seq 1 20); do ui | grep -q 'text="Download' && break; sleep 2; done
+shot ready 1
+b=$(ui | grep -o 'text="Download[^"]*"' | tail -1 | sed 's/text="//;s/"$//'); echo "button: $b"; tap "$b"
+sleep 12
+adb shell am start -W -n com.chanuka.fitch/.MainActivity
+tap Downloads; shot gallery 3
+ui | grep -q "Done 1" || { echo "::error::The shared video was not saved"; fail=1; shot notsaved; }
 adb shell am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://www.youtube.com/watch?v=jNQXAC9IVRw" -n com.chanuka.fitch/.share.ShareActivity
 shot youtube 25
 if ui | grep -q "Quality"; then tap "Download" >/dev/null || adb shell input swipe 500 1500 500 600; shot youtube2 3; fi

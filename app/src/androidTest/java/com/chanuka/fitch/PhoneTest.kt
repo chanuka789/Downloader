@@ -11,6 +11,7 @@ import com.chanuka.fitch.engine.Site
 import com.chanuka.fitch.storage.DirectDownload
 import com.chanuka.fitch.storage.Merger
 import com.chanuka.fitch.storage.Thumbs
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -39,7 +40,7 @@ class PhoneTest {
         assertTrue("length ${lengthMs(out)}", lengthMs(out) in 2700..3400)
     }
 
-    @Test fun facebookVp9WithAacBecomesWebm() = check("vp9.mp4", "webm", "video/x-vnd.on2.vp9", "audio/opus")
+    @Test fun facebookVp9WithAacBecomesWebm() { assumeTrue(Build.VERSION.SDK_INT >= 31); check("vp9.mp4", "webm", "video/x-vnd.on2.vp9", "audio/opus") }
     @Test fun h264WithAacBecomesMp4() = check("h264.mp4", "mp4", "video/avc", "audio/mp4a-latm")
     @Test fun av1WithAacBecomesMp4() { assumeTrue(Build.VERSION.SDK_INT >= 34); check("av1.mp4", "mp4", "video/av01", "audio/mp4a-latm") }
 
@@ -53,7 +54,9 @@ class PhoneTest {
     @Test fun engineStarts() = runBlocking {
         val repo = Repo.get(app)
         repo.engines.ensureStarted()
-        assertTrue(repo.engines.state.value.toString(), repo.engines.state.value is EngineState.Ready)
+        // A fresh install also updates the engine right away: wait for that to end.
+        kotlinx.coroutines.withTimeout(120_000) { repo.engines.state.first { it is EngineState.Ready } }
+        Unit
     }
 
     @Test fun saveShowDelete() {

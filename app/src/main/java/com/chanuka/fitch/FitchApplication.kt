@@ -14,6 +14,7 @@ class FitchApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.chanuka.fitch.engine.PhoneCan.sdk = android.os.Build.VERSION.SDK_INT
         Notifier.channels(this)
         val repo = Repo.get(this)
         // Start the engine early so the popup is quick; first start unpacks Python (a few seconds).

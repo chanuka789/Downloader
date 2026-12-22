@@ -66,6 +66,17 @@ class FeaturesTest {
         assertNull(adviceFor("This playlist is empty or private.", null))
     }
 
+    @Test fun olderAndroidGetsOnlyWhatItCanJoin() {
+        val j = """{"id":"f","title":"t","duration":9,"formats":[{"format_id":"a","ext":"m4a","vcodec":"none","acodec":"mp4a.40.5","tbr":45,"url":"https://v/a"},
+          {"format_id":"hd","ext":"mp4","url":"https://v/hd"},{"format_id":"v","ext":"mp4","vcodec":"vp09.00","acodec":"none","width":720,"height":1280,"tbr":900,"url":"https://v/v"}]}"""
+        try {
+            PhoneCan.sdk = 30
+            assertEquals(listOf("hd"), YtDlpJson.parse(j, "u", Site.FACEBOOK).videoOptions.map { it.mp4 })
+            PhoneCan.sdk = 31
+            assertEquals(listOf("v+a", "hd"), YtDlpJson.parse(j, "u", Site.FACEBOOK).videoOptions.map { it.mp4 })
+        } finally { PhoneCan.sdk = 34 }
+    }
+
     @Test fun newerVersion() {
         assertTrue(Updates.isNewer("1.10.0", "1.9.9")); assertFalse(Updates.isNewer("1.5.0", "1.5.0")); assertFalse(Updates.isNewer("", "1.5.0"))
     }

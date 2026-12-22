@@ -111,7 +111,7 @@ fun DownloadsScreen() {
         item {
             ScreenTitle("Downloads", when (tab) { 0 -> "Pause or cancel any of them"; 1 -> "Tap one to open it"; else -> "Tap the arrow to try again" }, wide) {
                 if (tab != 0 && inTab.isNotEmpty()) LinkText("Clear", { confirmClear = true })
-                if (tab == 1) CircleButton(if (settings.gallery) Lucide.ListFilter else Lucide.LayoutGrid, if (settings.gallery) "Show as a list" else "Show as a gallery",
+                if (tab == 1 && done.isNotEmpty()) CircleButton(if (settings.gallery) MoreIcons.ListRows else Lucide.LayoutGrid, if (settings.gallery) "Show as a list" else "Show as a gallery",
                     { repo.prefs.update { it.copy(gallery = !it.gallery) } }, size = 40.dp)
             }
         }
@@ -161,7 +161,7 @@ fun DownloadsScreen() {
                     Row {
                         when (j.state) {
                             Status.QUEUED, Status.RUNNING -> {
-                                Act(Pause, "Pause") { Jobs.pause(context, j.id) }
+                                Act(MoreIcons.Pause, "Pause") { Jobs.pause(context, j.id) }
                                 Act(Lucide.X, "Cancel") { Jobs.cancel(context, j.id) }
                             }
                             Status.PAUSED -> {
@@ -227,15 +227,6 @@ private fun GalleryTile(j: DownloadJob, modifier: Modifier, onOpen: () -> Unit, 
             }
         }
     }
-}
-
-/** Two bars; drawn here because the icon set has none. */
-private val Pause: ImageVector by lazy {
-    ImageVector.Builder("Pause", 24.dp, 24.dp, 24f, 24f).apply {
-        listOf(7f, 14f).forEach { x ->
-            addPath(androidx.compose.ui.graphics.vector.PathBuilder().apply { moveTo(x, 5f); horizontalLineToRelative(3f); verticalLineToRelative(14f); horizontalLineToRelative(-3f); close() }.nodes, fill = SolidColor(Color.Black))
-        }
-    }.build()
 }
 
 @Composable

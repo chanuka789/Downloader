@@ -403,7 +403,7 @@ object InstagramParse {
             .maxByOrNull { it.bw }?.url ?: audioFromSets(xml)
         // H.264/H.265 join as they are; VP9 joins with the sound converted to Opus (WEBM); AV1 as MP4 on newer phones.
         fun rank(c: String) = when { c.startsWith("avc") -> 0; c.startsWith("hev") || c.startsWith("hvc") -> 1; c.startsWith("vp09") || c.startsWith("vp9") -> 2; c.startsWith("av01") -> 3; else -> 9 }
-        val videos = reps.filter { it.h > 0 && rank(it.codecs) < 9 }
+        val videos = reps.filter { it.h > 0 && rank(it.codecs) < 9 && com.chanuka.fitch.engine.PhoneCan.joinInMp4(it.codecs) }
         return videos.sortedWith(compareByDescending<Rep> { shortSide(it.w, it.h) }.thenBy { rank(it.codecs) }.thenByDescending { it.bw })
             .map { VideoVariant(shortSide(it.w, it.h), it.url, audio, it.codecs) }
     }

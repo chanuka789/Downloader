@@ -6,6 +6,11 @@ on:
     branches: ['claude/**', main]
   workflow_dispatch:
 
+# A newer push replaces a test that is still running.
+concurrency:
+  group: phone-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

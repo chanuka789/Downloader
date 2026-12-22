@@ -60,7 +60,7 @@ object YtDlpJson {
             // send their sharpest videos only as VP9 or AV1 with AAC sound: VP9 is saved as WEBM with the sound
             // converted to Opus, AV1 as MP4 where the phone can (Android 14+).
             val mp4Pair = pick(fits, bestAac) { isMp4Video(it) }
-            val vp9Pair = pick(fits, bestOpus) { isWebmVideo(it) } ?: pick(fits, bestAac) { isWebmVideo(it) }
+            val vp9Pair = pick(fits, bestOpus) { isWebmVideo(it) } ?: pick(fits, bestAac) { isWebmVideo(it) && (it.str("ext") != "mp4" || PhoneCan.vp9Mp4) }
             val av1Pair = if (av1Mp4) pick(fits, bestAac) { it.str("vcodec")?.startsWith("av01") == true } else null
             val mp4 = mp4Pair ?: av1Pair ?: vp9Pair
             val webm = vp9Pair ?: mp4
@@ -190,7 +190,7 @@ object YtDlpJson {
             val codec = f.str("vcodec")
             if (withSound) out += VideoVariant(q, f.str("url")!!, null, codec) to (f.num("tbr") ?: 0.0) + 0.5
             // Video-only files are joined with the sound after download (VP9 with the sound converted to Opus).
-            else if (audio != null) out += VideoVariant(q, f.str("url")!!, audio.str("url"), codec) to (f.num("tbr") ?: 0.0) - codecRank(codec)
+            else if (audio != null && PhoneCan.joinInMp4(codec)) out += VideoVariant(q, f.str("url")!!, audio.str("url"), codec) to (f.num("tbr") ?: 0.0) - codecRank(codec)
         }
         return out.sortedWith(compareByDescending<Pair<VideoVariant, Double>> { it.first.height }.thenByDescending { it.second })
             .map { it.first }.distinctBy { bucket(it.height) }

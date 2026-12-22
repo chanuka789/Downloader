@@ -35,7 +35,7 @@ fun adviceFor(message: String, detail: String?): String? {
         "enospc" in t || "no space" in t -> "Your phone is full. Delete some files, then tap Try again."
         "expired" in t -> "Share the post to Fitch again to get new links."
         "private video" in t || "members-only" in t || "removed" in t -> "Check that you can still open it in the site's own app."
-        "sign in to confirm" in t || "not a bot" in t -> "YouTube is checking for robots. Wait a while, or try on another network."
+        "sign in to confirm" in t || "not a bot" in t -> "Try on another network, for example mobile data instead of Wi-Fi."
         "yt-dlp" in t || "nonetype" in t || "unsupported url" in t || "extractor" in t -> "Update the download engine in Settings, then try again. If it still fails, use Copy details and send it to the developer."
         else -> null
     }
