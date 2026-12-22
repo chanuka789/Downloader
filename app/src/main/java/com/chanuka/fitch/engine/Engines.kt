@@ -148,7 +148,7 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
         } catch (e: YoutubeDLException) {
             throw YtDlpErrors.classify(e.message ?: "", r.site, signedIn = cookieFile != null, url = r.url)
         }
-        outDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && it.length() > 0 }?.sortedBy { it.name }
+        outDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && !it.name.endsWith(".aria2") && it.length() > 0 }?.sortedBy { it.name }
             ?: emptyList()
     }
 

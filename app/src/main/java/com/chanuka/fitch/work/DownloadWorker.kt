@@ -73,13 +73,17 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private suspend fun run(job: DownloadJob) {
         val id = job.id
-        var request = repo.json.decodeFromString(DownloadRequest.serializer(), job.request)
+        // Paused or canceled in the moment between being picked and starting.
+        if (dao.get(id)?.active != true) return
         val processId = processOf(id)
         // Kept after a pause or an interruption, so the download goes on where it stopped.
         val work = workDir(applicationContext, id).apply { mkdirs() }
         var cookieFile: File? = null
         try {
-            setForeground(foreground(id, job.title, "Starting…", 0f))
+            var request = repo.json.decodeFromString(DownloadRequest.serializer(), job.request)
+            // A join that was cut off starts again from its two parts; half of a joined file is of no use.
+            work.listFiles()?.filter { it.name.startsWith("joined.") || it.name.startsWith("video.") || it.name.startsWith("audio.") || "_joined" in it.name || it.name.endsWith(".tmp") }?.forEach { it.delete() }
+            setForeground(foreground(id, job.title, "Starting…", job.progress))
             dao.progress(id, job.progress, job.bytesTotal, null, 0, job.itemsDone)
             if (request.engine == "AUTO") request = resolve(id, request, processId)
             // Items of a post that were saved before a pause.
