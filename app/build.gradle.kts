@@ -117,6 +117,7 @@ dependencies {
     implementation(libs.biometric)
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.aria2c)
+    implementation(libs.youtubedl.common)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -71,6 +71,8 @@ fun HomeScreen(onCheck: (String) -> Unit, onSeeAll: () -> Unit) {
     val jobs by repo.db.downloads().all().collectAsState(initial = emptyList())
     val engine by repo.engines.state.collectAsState()
     var link by rememberSaveable { mutableStateOf("") }
+    var engineCheck by remember { mutableStateOf(false) }
+    if (engineCheck) EngineCheckDialog { engineCheck = false }
 
     LazyColumn(
         Modifier.fillMaxSize().statusBarsPadding(),
@@ -83,7 +85,7 @@ fun HomeScreen(onCheck: (String) -> Unit, onSeeAll: () -> Unit) {
                 when (val e = engine) {
                     is EngineState.Ready -> Badge("Engine ready", c.goodInk, c.goodBg, Lucide.Check)
                     EngineState.Updating -> Badge("Updating…", c.warnInk, c.warnBg)
-                    is EngineState.Failed -> Badge("Engine problem", c.dangerInk, c.dangerBg, MoreIcons.Alert)
+                    is EngineState.Failed -> Badge("Engine problem", c.dangerInk, c.dangerBg, MoreIcons.Alert, Modifier.clip(Fitch.ChipShape).pressable { engineCheck = true })
                     EngineState.Starting -> Badge("Starting…", c.warnInk, c.warnBg)
                 }
             }

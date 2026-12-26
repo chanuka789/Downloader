@@ -64,6 +64,9 @@ fun SettingsScreen() {
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
     var confirmWipe by remember { mutableStateOf(false) }
+    var engineCheck by remember { mutableStateOf(false) }
+    var battery by remember { mutableStateOf(batteryLimited(context)) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { battery = batteryLimited(context); kotlinx.coroutines.delay(1500) } }
 
     LazyColumn(
         Modifier.fillMaxSize().statusBarsPadding(),
@@ -111,6 +114,21 @@ fun SettingsScreen() {
             }
         }
 
+        item {
+            ListCard(Modifier.widthIn(max = 640.dp)) {
+                ListRow(
+                    "Keep downloads running",
+                    subtitle = if (battery) "Android may stop Fitch in the background. Tap to allow it." +
+                        (if (isHuawei) " On Huawei, also: Settings → Apps → App launch → Fitch → Manage manually, and turn on all three." else "")
+                    else "Allowed: Fitch can keep downloading in the background." +
+                        (if (isHuawei) " On Huawei, also check App launch → Fitch → Manage manually." else ""),
+                    leading = { IconTile(Lucide.ShieldCheck) },
+                    chevron = battery,
+                    onClick = if (battery) ({ askBatteryExemption(context) }) else null,
+                )
+            }
+        }
+
         item { SectionHeader("Security", Modifier.widthIn(max = 640.dp)) }
         item {
             ListCard(Modifier.widthIn(max = 640.dp)) {
@@ -145,6 +163,9 @@ fun SettingsScreen() {
                     },
                 )
                 ThinDivider()
+                ListRow("Engine check", subtitle = if (engine is EngineState.Failed) "The engine didn't start: tap to see why and repair it" else "See the engine's files and repair it",
+                    leading = { IconTile(MoreIcons.Alert) }, chevron = true, onClick = { engineCheck = true })
+                ThinDivider()
                 ListRow("Update by itself every week", leading = { IconTile(Lucide.Clock) },
                     trailing = { FitchToggle(s.autoUpdateEngine, { v -> repo.prefs.update { it.copy(autoUpdateEngine = v) }; Jobs.scheduleEngineUpdates(context, v) }) })
                 ThinDivider()
@@ -175,6 +196,8 @@ fun SettingsScreen() {
             }
         }
     }
+
+    if (engineCheck) EngineCheckDialog { engineCheck = false }
 
     if (confirmWipe) AlertDialog(
         onDismissRequest = { confirmWipe = false },

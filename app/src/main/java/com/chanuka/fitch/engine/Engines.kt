@@ -27,6 +27,19 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
     private val _state = MutableStateFlow<EngineState>(EngineState.Starting)
     val state: StateFlow<EngineState> = _state
     private val startLock = Mutex()
+    /** The full reason the engine last failed to start, for the Engine check screen. */
+    @Volatile var lastError: String? = null
+        private set
+    private var fixNotes: List<String> = emptyList()
+
+    /** Engine check: deletes what was unpacked and starts the engine again from the APK. */
+    suspend fun repair(): Boolean = withContext(Dispatchers.IO) {
+        startLock.withLock { started = false; NativePackages.reset(context) }
+        _state.value = EngineState.Starting
+        runCatching { ensureStarted() }.isSuccess
+    }
+
+    fun report(): String = NativePackages.report(context, lastError ?: fixNotes.takeIf { it.isNotEmpty() }?.joinToString("\n"))
     @Volatile private var started = false
 
     /** Unpacks Python and yt-dlp the first time (a few seconds), then is instant. */
@@ -35,13 +48,16 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
         startLock.withLock {
             if (started) return@withLock
             try {
+                fixNotes = runCatching { NativePackages.prepare(context) }.getOrElse { listOf("Unpacking from the APK failed: ${it.message}") }
                 YoutubeDL.getInstance().init(context)
                 runCatching { com.yausername.aria2c.Aria2c.getInstance().init(context) }
                 started = true
                 _state.value = EngineState.Ready(runCatching { YoutubeDL.getInstance().version(context) }.getOrNull())
             } catch (e: Exception) {
+                lastError = (fixNotes.map { "Note: $it" } + generateSequence<Throwable>(e) { it.cause }.take(5)
+                    .map { "${it.javaClass.simpleName}: ${it.message}" }).joinToString("\n")
                 _state.value = EngineState.Failed(e.message ?: "The download engine could not start.")
-                throw ReadProblem.Failed("The download engine could not start. Restart Fitch and try again.")
+                throw ReadProblem.Failed("The download engine could not start. Open Settings → Engine check and tap Repair engine.", lastError)
             }
         }
     }
