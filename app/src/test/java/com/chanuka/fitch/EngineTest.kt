@@ -9,6 +9,7 @@ import com.chanuka.fitch.engine.ReadProblem
 import com.chanuka.fitch.engine.Site
 import com.chanuka.fitch.engine.YtDlpJson
 import com.chanuka.fitch.engine.audioSize
+import com.chanuka.fitch.engine.heightFor
 import com.chanuka.fitch.engine.sizeText
 import com.chanuka.fitch.storage.FileNames
 import org.junit.Assert.assertEquals
@@ -60,7 +61,9 @@ class EngineTest {
     @Test fun videoOptionsWithoutFfmpeg() {
         val r = DownloadRequest(url = "u", site = Site.YOUTUBE, title = "t", engine = "YTDLP", height = 720, container = "MP4")
         val o = Formats.options(r, "/out", "/c.txt", "UA").toMap()
-        assertTrue(o["-f"]!!.startsWith("bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]"))
+        // No height filter (it broke tall videos): the short side is sorted with -S res.
+        assertTrue(o["-f"]!!.startsWith("bv*[vcodec^=avc1]+ba[ext=m4a]"))
+        assertFalse(o["-f"]!!.contains("height<="))
         assertTrue(o["-f"]!!.contains("[ext=webm]+ba[ext=webm]"))
         assertEquals("res:720", o["-S"])
         assertEquals("never", o["--fixup"])
@@ -68,6 +71,51 @@ class EngineTest {
         assertFalse(o.containsKey("--embed-metadata"))
         assertEquals("/c.txt", o["--cookies"])
         assertEquals("User-Agent:UA", o["--add-header"])
+        // The exact format picked in the popup comes first.
+        val exact = Formats.options(r.copy(formatId = "136+140"), "/out", null, null).toMap()["-f"]!!
+        assertTrue(exact.startsWith("136+140/bv*[vcodec^=avc1]"))
+    }
+
+    @Test fun tallReelQualityIsTheShortSide() {
+        val j = """{"id":"r","title":"Reel","duration":30,"formats":[
+          {"format_id":"dash-a","ext":"m4a","vcodec":"none","acodec":"mp4a.40.5","tbr":64},
+          {"format_id":"dash-540","ext":"mp4","vcodec":"avc1.4d401e","acodec":"none","width":540,"height":960,"tbr":600},
+          {"format_id":"dash-1080","ext":"mp4","vcodec":"avc1.64001f","acodec":"none","width":1080,"height":1920,"tbr":3000},
+          {"format_id":"dash-720","ext":"mp4","vcodec":"avc1.4d401f","acodec":"none","width":720,"height":1280,"tbr":1500},
+          {"format_id":"8","ext":"mp4","vcodec":"avc1","acodec":"mp4a","width":480,"height":854,"tbr":800,"url":"https://cdn/p.mp4"}
+        ]}"""
+        val p = YtDlpJson.parse(j, "https://www.facebook.com/reel/1", Site.FACEBOOK)
+        // A 1080×1920 reel is 1080p (not "1440p"), and each choice names its exact files.
+        // 540p and 480p share the 480p choice.
+        assertEquals(listOf(1080, 720, 480), p.videoOptions.map { it.height })
+        assertEquals("dash-1080+dash-a", p.videoOptions[0].mp4)
+        assertEquals("dash-1080+dash-a", p.videoOptions[0].webm)
+        assertEquals("8", p.videoOptions[2].mp4)
+    }
+
+    @Test fun webmAboveMp4Qualities() {
+        val p = YtDlpJson.parse(
+            """{"id":"x","title":"t","duration":10,"formats":[
+              {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","tbr":129},
+              {"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus","tbr":130},
+              {"format_id":"137","ext":"mp4","vcodec":"avc1.640028","acodec":"none","width":1920,"height":1080,"tbr":4500},
+              {"format_id":"248","ext":"webm","vcodec":"vp9","acodec":"none","width":1920,"height":1080,"tbr":3000},
+              {"format_id":"271","ext":"webm","vcodec":"vp9","acodec":"none","width":2560,"height":1440,"tbr":9000}]}""",
+            "u", Site.YOUTUBE,
+        )
+        assertEquals("271+251", p.videoOptions[0].mp4) // no MP4 at 1440p: saved as WEBM
+        assertEquals("VP9", p.videoOptions[0].detail)
+        assertEquals("137+140", p.videoOptions[1].mp4)
+        assertEquals("248+251", p.videoOptions[1].webm)
+    }
+
+    @Test fun facebookHdWithoutHeightIsBest() {
+        val p = YtDlpJson.parse(
+            """{"id":"f","title":"t","formats":[{"format_id":"sd","url":"https://v/sd.mp4","ext":"mp4"},{"format_id":"hd","url":"https://v/hd.mp4","ext":"mp4"}]}""",
+            "u", Site.FACEBOOK,
+        )
+        assertEquals(1, p.videoOptions.size)
+        assertEquals("hd", p.videoOptions[0].mp4)
     }
 
     @Test fun audioOptionsWithoutFfmpeg() {
@@ -194,4 +242,76 @@ class FastReadTest {
     private fun ytJson() = """{"id":"a","title":"t","duration":100,"formats":[
         {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","filesize":1000},
         {"format_id":"137","ext":"mp4","vcodec":"avc1","acodec":"none","height":1080,"filesize":9000}]}"""
+
+    // A real Facebook answer (Dec 2026): sharp files are VP9 or AV1 video-only with AAC sound; "sd"/"hd" have no size info.
+    private val fbJson = """{"id":"f","title":"t","duration":28,"formats":[
+      {"format_id":"946537014817549a","ext":"m4a","vcodec":"none","acodec":"mp4a.40.5","tbr":45.5,"url":"https://v/a.m4a","protocol":"https"},
+      {"format_id":"sd","ext":"mp4","url":"https://v/sd.mp4","protocol":"https"},
+      {"format_id":"hd","ext":"mp4","url":"https://v/hd.mp4","protocol":"https"},
+      {"format_id":"741818234911414v","ext":"mp4","vcodec":"vp09.00.21.08","acodec":"none","width":360,"height":640,"tbr":284.7,"url":"https://v/360.mp4","protocol":"https"},
+      {"format_id":"2101075653735394v","ext":"mp4","vcodec":"vp09.00.31.08","acodec":"none","width":720,"height":1280,"tbr":1212,"url":"https://v/720.mp4","protocol":"https"},
+      {"format_id":"555v","ext":"mp4","vcodec":"av01.0.08M.08","acodec":"none","width":1080,"height":1920,"tbr":2500,"url":"https://v/1080av1.mp4","protocol":"https"}
+    ]}"""
+
+    @Test fun facebookVp9IsOfferedInItsRealQuality() {
+        val p = YtDlpJson.parse(fbJson, "u", Site.FACEBOOK)
+        // AV1 needs Android 14 to be saved: left out here. VP9 qualities are offered (saved as WEBM).
+        assertEquals(listOf(720, 360, 0), p.videoOptions.map { it.height })
+        // Facebook's own HD file is offered too, with no made-up size.
+        assertEquals("hd", p.videoOptions[2].mp4)
+        assertEquals(null, p.videoOptions[2].sizeBytes)
+        assertEquals("2101075653735394v+946537014817549a", p.videoOptions[0].mp4)
+        assertEquals("VP9", p.videoOptions[0].detail)
+        val p14 = YtDlpJson.parse(fbJson, "u", Site.FACEBOOK, av1Mp4 = true)
+        assertEquals(listOf(1080, 720, 360, 0), p14.videoOptions.map { it.height })
+        assertEquals("555v+946537014817549a", p14.videoOptions[0].mp4)
+        assertEquals("AV1", p14.videoOptions[0].detail)
+    }
+
+    @Test fun av1OnlyOnOlderPhonesShowsNoWrongSize() {
+        // The reported case: "Best · AV1 · 11.3 MB" was shown, but the 5.5 MB "hd" file was saved.
+        val p = YtDlpJson.parse("""{"id":"f","title":"t","duration":28,"vcodec":"av01.0.08M.08","height":1920,"filesize_approx":11300000,"formats":[
+          {"format_id":"a","ext":"m4a","vcodec":"none","acodec":"mp4a.40.5","tbr":45,"url":"https://v/a"},
+          {"format_id":"hd","ext":"mp4","url":"https://v/hd.mp4"},
+          {"format_id":"v","ext":"mp4","vcodec":"av01.0.08M.08","acodec":"none","width":1080,"height":1920,"tbr":3000,"url":"https://v/v"}]}""", "u", Site.FACEBOOK)
+        assertEquals("hd", p.videoOptions.single().mp4)
+        assertEquals(null, p.videoOptions.single().sizeBytes)
+        assertFalse(p.videoOptions.single().detail == "AV1")
+    }
+
+    @Test fun startingQualityIsNeverTheLowestByMistake() {
+        val o = YtDlpJson.parse(fbJson, "u", Site.FACEBOOK, av1Mp4 = true).videoOptions
+        assertEquals(1080, o.heightFor(com.chanuka.fitch.data.Choice(height = 0).normal().height))
+        assertEquals(720, o.heightFor(720))
+        assertEquals(360, o.heightFor(144))
+        assertEquals(0, o.filter { it.height == 0 }.heightFor(1080))
+    }
+
+    @Test fun noFfmpegComesAfterTheLibrarysOwnLocation() {
+        // Same order as youtubedl-android: our options, its own "--ffmpeg-location", then our commands.
+        val req = com.yausername.youtubedl_android.YoutubeDLRequest("https://e.x/v")
+        req.addCommands(com.chanuka.fitch.engine.YtDlpArgs.NO_FFMPEG)
+        req.addOption("--ffmpeg-location", "/lib/libffmpeg.so")
+        val cmd = req.buildCommand()
+        assertEquals("", cmd[cmd.lastIndexOf("--ffmpeg-location") + 1])
+        assertEquals("https://e.x/v", cmd.last())
+    }
+
+    @Test fun resamplerKeepsLengthAndChannels() {
+        val r = com.chanuka.fitch.storage.Resampler(44_100, 48_000, 2)
+        var outFrames = 0
+        // One second of stereo sound, fed in uneven pieces.
+        val piece = ShortArray(2 * 1000) { (it / 2 * 7).toShort() }
+        var inFrames = 0
+        while (inFrames < 44_100) {
+            val n = minOf(1000, 44_100 - inFrames)
+            outFrames += r.process(piece.copyOf(n * 2)).size / 2
+            inFrames += n
+        }
+        assertTrue("got $outFrames frames", outFrames in 47_950..48_050)
+        // Six channels become two.
+        val six = com.chanuka.fitch.storage.Resampler(48_000, 48_000, 6)
+        assertEquals(2, six.outChannels)
+        assertEquals(200, six.process(ShortArray(600)).size)
+    }
 }

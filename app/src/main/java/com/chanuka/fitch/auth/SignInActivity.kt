@@ -100,6 +100,7 @@ class SignInActivity : ComponentActivity() {
                 if (site == Site.INSTAGRAM) Instagram(http).whoAmI() else Facebook(http).whoAmI()
             }
             repo.sessions.save(site, Session(cookies!!, ua, name))
+            repo.accounts.signedIn(site)
             clearBrowser()
             setResult(Activity.RESULT_OK)
             finish()

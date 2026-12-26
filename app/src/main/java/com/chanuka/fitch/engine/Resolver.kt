@@ -18,8 +18,20 @@ class Resolver(private val engines: Engines, private val sessions: Sessions, pri
         }
     }
 
-    private suspend fun instagram(link: LinkInfo, processId: String): Preview {
+    /** Follows a short share link to the post, story or video behind it. */
+    private fun follow(link: LinkInfo, http: SocialHttp): LinkInfo {
+        if (!Links.isShort(link.url)) return link
+        val to = http.resolve(link.url).let { if (link.site == Site.FACEBOOK) Links.cleanFacebook(it) else it.substringBefore('?') }
+        val real = Links.parse(to) ?: return link
+        // Still a share link: the site didn't say. yt-dlp may know /share/v and /share/r; nothing knows the others.
+        if (Links.isShort(real.url) && real.fb != FbKind.VIDEO) throw ReadProblem.Failed(
+            "${link.site.label} didn't say where this short link leads. Open the post in the ${link.site.label} app and share it from there again.", "still ${real.url}")
+        return real
+    }
+
+    private suspend fun instagram(shared: LinkInfo, processId: String): Preview {
         val session = sessions.get(Site.INSTAGRAM)
+        val link = follow(shared, SocialHttp(Site.INSTAGRAM, session?.cookies, session?.userAgent ?: defaultUserAgent))
         val ig = link.ig
         if (session != null && ig != null) {
             val reader = Instagram(SocialHttp(Site.INSTAGRAM, session.cookies, session.userAgent))
@@ -44,11 +56,16 @@ class Resolver(private val engines: Engines, private val sessions: Sessions, pri
         }
     }
 
-    private suspend fun facebook(link: LinkInfo, processId: String): Preview {
+    private suspend fun facebook(shared: LinkInfo, processId: String): Preview {
         val session = sessions.get(Site.FACEBOOK)
         val http = SocialHttp(Site.FACEBOOK, session?.cookies, session?.userAgent ?: defaultUserAgent)
+        val link = follow(shared, http)
         return when (link.fb) {
-            FbKind.VIDEO -> ytdlp(link, processId)
+            FbKind.VIDEO -> try { ytdlp(link, processId) } catch (e: ReadProblem) {
+                if (e is ReadProblem.Offline) throw e
+                // Last try: the video's own page, as a browser shows it.
+                try { Facebook(http).video(link.url) } catch (_: ReadProblem) { throw e }
+            }
             FbKind.PHOTO, FbKind.ALBUM, FbKind.STORY -> {
                 if (session == null && link.fb == FbKind.STORY) throw ReadProblem.SignInNeeded(Site.FACEBOOK, "Facebook only shows stories to signed-in people. Sign in to Facebook in Fitch, then share it again.")
                 try { Facebook(http).read(link.fb, link.url) } catch (e: ReadProblem.NothingFound) {
@@ -62,17 +79,28 @@ class Resolver(private val engines: Engines, private val sessions: Sessions, pri
         }
     }
 
+    /** With your sign-in first; if that fails on Instagram or Facebook, once more as a visitor, because public videos don't need it. */
     private suspend fun ytdlp(link: LinkInfo, processId: String): Preview {
-        val session = sessions.get(link.site)
+        val social = link.site == Site.INSTAGRAM || link.site == Site.FACEBOOK
+        if (!social || !sessions.has(link.site)) return ytdlp(link, processId, sessions.has(link.site))
+        return try { ytdlp(link, processId, true) } catch (e: ReadProblem) {
+            if (e is ReadProblem.Offline) throw e
+            try { ytdlp(link, processId, false) } catch (_: ReadProblem) { throw e }
+        }
+    }
+
+    private suspend fun ytdlp(link: LinkInfo, processId: String, signedIn: Boolean): Preview {
+        val session = if (signedIn) sessions.get(link.site) else null
+        val agent = SocialHttp.agentFor(link.site, session?.userAgent)
         val cookies = session?.let { sessions.cookieFile(link.site, processId) }
         return try {
             if (link.site == Site.YOUTUBE) {
                 // Fast read first; the full read (with JavaScript solving) only if it missed qualities.
-                val fast = runCatching { engines.info(link.url, link.site, cookies, session?.userAgent, processId, fast = true) }
+                val fast = runCatching { engines.info(link.url, link.site, cookies, agent, processId, fast = true) }
                     .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
                 if (fast != null && YtDlpArgs.fastIsEnough(fast)) return fast
             }
-            engines.info(link.url, link.site, cookies, session?.userAgent, processId).copy(usedSignIn = session != null)
+            engines.info(link.url, link.site, cookies, agent, processId).copy(usedSignIn = session != null)
         } finally {
             cookies?.delete()
         }

@@ -80,6 +80,9 @@ import com.chanuka.fitch.ui.theme.LocalTallyColors
 import com.chanuka.fitch.ui.theme.Lucide
 import com.chanuka.fitch.ui.theme.MoreIcons
 import com.chanuka.fitch.work.Jobs
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.chanuka.fitch.engine.presets
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
@@ -104,6 +107,7 @@ fun DownloadSheet(
                     is Phase.Reading -> Reading(model, phase.peek, phase.starting, onClose)
                     is Phase.Problem -> Problem(phase, onClose, onSignIn, model::retry)
                     is Phase.Ready -> Ready(model, phase.preview, onClose)
+                    is Phase.Several -> Several(model, phase, onClose)
                     is Phase.Downloading -> Downloading(phase, onClose, autoCloseWhenDone)
                 }
             }
@@ -164,6 +168,26 @@ private fun ColumnScope.Reading(model: SheetModel, peek: com.chanuka.fitch.engin
     }
 }
 
+/** "Show details": the technical text, hidden until asked for. */
+@Composable
+private fun Details(detail: String?) {
+    if (detail.isNullOrBlank()) return
+    val c = LocalTallyColors.current
+    var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    val context = LocalContext.current
+    var copied by remember(detail) { androidx.compose.runtime.mutableStateOf(false) }
+    Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LinkText(if (open) "Hide details" else "Show details", { open = !open })
+        LinkText(if (copied) "Copied" else "Copy details", { copyDetails(context, detail); copied = true }, icon = Lucide.Copy)
+    }
+    if (open) androidx.compose.foundation.text.selection.SelectionContainer {
+        Text(
+            detail, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 11.sp),
+            color = c.soft, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.track).padding(8.dp),
+        )
+    }
+}
+
 @Composable
 private fun Problem(p: Phase.Problem, onClose: () -> Unit, onSignIn: (com.chanuka.fitch.engine.Site) -> Unit, onRetry: () -> Unit) {
     val c = LocalTallyColors.current
@@ -174,16 +198,8 @@ private fun Problem(p: Phase.Problem, onClose: () -> Unit, onSignIn: (com.chanuk
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(p.title, style = MaterialTheme.typography.titleMedium, color = c.ink)
             Text(p.text, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp), color = c.soft)
-            if (!p.detail.isNullOrBlank()) {
-                var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-                LinkText(if (open) "Hide details" else "Show details", { open = !open }, Modifier.padding(top = 2.dp))
-                if (open) androidx.compose.foundation.text.selection.SelectionContainer {
-                    Text(
-                        p.detail, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 11.sp),
-                        color = c.soft, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.track).padding(8.dp),
-                    )
-                }
-            }
+            com.chanuka.fitch.engine.adviceFor(p.text, p.detail)?.let { Text("What to do: $it", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp), color = c.accent) }
+            Details(p.detail)
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -198,6 +214,7 @@ private fun ColumnScope.Ready(model: SheetModel, p: Preview, onClose: () -> Unit
     val c = LocalTallyColors.current
     val badge = p.durationSec?.let { YtDlpJson.formatDuration(it) }
     Header(p.title, p.site.label, p.author, p.thumbnail, badge, p.privateAccount, onClose)
+    SavedBefore(model)
     if (p.engine == EngineKind.DIRECT) ItemsPicker(model, p) else {
         val hasVideo = p.videoOptions.isNotEmpty()
         Segmented(
@@ -214,8 +231,12 @@ private fun ColumnScope.Ready(model: SheetModel, p: Preview, onClose: () -> Unit
                     val best = p.videoOptions.firstOrNull { it.height <= 1080 }?.height
                     if (best != null && best > 0) Text("Best for your phone: ${best}p", style = MaterialTheme.typography.bodySmall, color = c.soft)
                 }
+                val presets = p.videoOptions.presets()
+                if (presets.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    presets.forEach { (name, h) -> FormatPill(name, model.height == h) { model.height = h } }
+                }
                 Grid(p.videoOptions, columns = 3) { o ->
-                    OptionChip(if (o.height > 0) "${o.height}p" else "Best", sizeText(o.sizeBytes).replace("size unknown", "—"), model.height == o.height, { model.height = o.height }, Modifier.fillMaxWidth())
+                    OptionChip(if (o.height > 0) "${o.height}p" else if (p.videoOptions.size > 1) "HD file" else "Best", sizeText(o.sizeBytes).replace("size unknown", "—"), model.height == o.height, { model.height = o.height }, Modifier.fillMaxWidth())
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -224,8 +245,17 @@ private fun ColumnScope.Ready(model: SheetModel, p: Preview, onClose: () -> Unit
                     listOf("MP4", "WEBM").forEach { f -> FormatPill(f, model.container == f) { model.container = f } }
                 }
                 val codec = p.videoOptions.firstOrNull { it.height == model.height }?.detail
-                if (model.container == "MP4" && (codec == "VP9" || codec == "AV1") && model.height > 1080) Text(
-                    "${p.site.label} has no MP4 above 1080p, so this one saves as WEBM.",
+                val webm = model.container == "WEBM" || codec == "VP9"
+                if (webm || codec == "AV1") Text(
+                    "Sending it to an iPhone? This type may not play there." + when {
+                        p.videoOptions.any { it.height == 0 && it.detail.startsWith("MP4") } -> " HD file plays everywhere."
+                        webm && codec == "H.264" -> " MP4 plays everywhere."
+                        else -> ""
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = c.warnInk,
+                )
+                if (model.container == "MP4" && codec == "VP9") Text(
+                    "${p.site.label} sends this quality only as VP9, so it saves as WEBM (plays in most video apps).",
                     style = MaterialTheme.typography.bodySmall, color = c.soft,
                 )
             }
@@ -245,8 +275,17 @@ private fun ColumnScope.Ready(model: SheetModel, p: Preview, onClose: () -> Unit
             ThinDivider()
             InfoRow("Details", if (model.mode == Mode.AUDIO) model.summary(p) else p.videoOptions.firstOrNull { it.height == model.height }?.detail ?: "Video")
             ThinDivider()
-            InfoRow("Saves to", if (model.mode == Mode.AUDIO) "Music/Fitch" else "Download/Fitch/${p.site.folder}")
+            InfoRow("Saves to", if (model.mode == Mode.AUDIO && Repo.get(model.repoContext).prefs.settings.value.saveTree == null) "Music/Fitch" else saveFolder(model.repoContext, p.site.folder))
         }
+        if (model.mode == Mode.VIDEO && p.subtitles.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("Subtitles", style = MaterialTheme.typography.titleSmall, color = c.ink)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FormatPill("None", model.subs == null) { model.subs = null }
+                p.subtitles.forEach { s -> FormatPill(s.label, model.subs == s.key) { model.subs = s.key } }
+            }
+            if (model.subs != null) Text("Saved as an SRT file next to the video.", style = MaterialTheme.typography.bodySmall, color = c.soft)
+        }
+        model.playlistUrl?.let { url -> LinkText("This video is in a playlist. Show all videos", { model.openPlaylist(url) }, icon = Lucide.LayoutGrid) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Remember this choice for ${p.site.label}", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = c.ink, modifier = Modifier.weight(1f))
             FitchToggle(model.rememberChoice, { model.rememberChoice = it })
@@ -254,6 +293,24 @@ private fun ColumnScope.Ready(model: SheetModel, p: Preview, onClose: () -> Unit
         val size = model.sizeNow
         PrimaryButton(if (size != null) "Download · ${sizeText(size)}" else "Download", { model.download() }, Modifier.fillMaxWidth(), icon = Lucide.Download)
     }
+}
+
+/** "You saved this before": a reminder, not a stop. */
+@Composable
+private fun SavedBefore(model: SheetModel) {
+    val j = model.savedBefore ?: return
+    val c = LocalTallyColors.current
+    val context = LocalContext.current
+    var several by remember { androidx.compose.runtime.mutableStateOf<DownloadJob?>(null) }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.warnBg).padding(start = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val day = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(j.createdAt))
+        Text("You saved this on $day (${j.summary}).", style = MaterialTheme.typography.bodyMedium, color = c.warnInk, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+        LinkText("Open", { openJob(context, j) { several = it } })
+    }
+    several?.let { androidx.compose.ui.window.Dialog({ several = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) { FilesSheet(it) { several = null } } }
 }
 
 @Composable
@@ -269,13 +326,30 @@ private fun ColumnScope.ItemsPicker(model: SheetModel, p: Preview) {
         val all = model.selected.size == items.size
         LinkText(if (all) "Clear" else "Select all", { model.selected = if (all) emptySet() else items.indices.toSet() })
     }
-    Grid(items.indices.toList(), columns = if (story) 4 else 3) { i ->
-        Tile(items[i], i in model.selected, story) { model.selected = if (i in model.selected) model.selected - i else model.selected + i }
+    var looking by remember { androidx.compose.runtime.mutableStateOf<MediaItem?>(null) }
+    looking?.let { PreviewItem(it) { looking = null } }
+    // Three in a row also for stories, so there is room for the preview button.
+    Grid(items.indices.toList(), columns = 3) { i ->
+        Tile(items[i], i in model.selected, story, onLook = { looking = items[i] }) { model.selected = if (i in model.selected) model.selected - i else model.selected + i }
+    }
+    p.notice?.let {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = c.warnInk)
+            Details(p.noticeDetail)
+        }
+    }
+    // Videos that come in several qualities: pick one (the best is chosen to start with).
+    val qualities = model.directQualities(p)
+    if (qualities.isNotEmpty() && model.selected.any { items.getOrNull(it)?.isVideo == true }) Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text("Video quality", style = MaterialTheme.typography.titleSmall, color = c.ink)
+        Grid(qualities, columns = 3) { h ->
+            OptionChip("${h}p", if (h == qualities.first()) "Best" else "Smaller file", model.height == h, { model.height = h }, Modifier.fillMaxWidth())
+        }
     }
     Column(Modifier.fillMaxWidth().clip(Fitch.ListShape).background(c.field).border(1.dp, c.cardEdge, Fitch.ListShape).padding(horizontal = 15.dp, vertical = 3.dp)) {
-        InfoRow("Quality", "Original · photos JPG, videos MP4")
+        InfoRow("Quality", if (qualities.isNotEmpty() && model.height > 0) "Photos original · videos up to ${model.height}p" else "Original · photos JPG, videos MP4")
         ThinDivider()
-        InfoRow("Saves to", "Download/Fitch/${p.site.folder}")
+        InfoRow("Saves to", saveFolder(model.repoContext, p.site.folder))
     }
     if (p.usedSignIn) Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.goodBg).padding(horizontal = 11.dp, vertical = 8.dp),
@@ -292,7 +366,7 @@ private fun ColumnScope.ItemsPicker(model: SheetModel, p: Preview) {
 }
 
 @Composable
-private fun Tile(item: MediaItem, on: Boolean, story: Boolean, onClick: () -> Unit) {
+private fun Tile(item: MediaItem, on: Boolean, story: Boolean, onLook: () -> Unit, onClick: () -> Unit) {
     val c = LocalTallyColors.current
     val shape = RoundedCornerShape(14.dp)
     Box(
@@ -318,6 +392,12 @@ private fun Tile(item: MediaItem, on: Boolean, story: Boolean, onClick: () -> Un
                 modifier = Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
         }
         Box(
+            Modifier.align(Alignment.BottomEnd).size(44.dp).pressable(onClick = onLook).semantics { contentDescription = "Preview" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(28.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape), contentAlignment = Alignment.Center) { Icon(Lucide.Eye, null, tint = Color.White, modifier = Modifier.size(15.dp)) }
+        }
+        Box(
             Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
                 .background(if (on) c.ember else Color.Black.copy(alpha = 0.25f), CircleShape)
                 .border(2.dp, Color.White.copy(alpha = 0.9f), CircleShape),
@@ -327,7 +407,7 @@ private fun Tile(item: MediaItem, on: Boolean, story: Boolean, onClick: () -> Un
 }
 
 @Composable
-private fun <T> Grid(items: List<T>, columns: Int, cell: @Composable (T) -> Unit) {
+internal fun <T> Grid(items: List<T>, columns: Int, cell: @Composable (T) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items.chunked(columns).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -349,17 +429,21 @@ private fun Downloading(phase: Phase.Downloading, onClose: () -> Unit, autoClose
     val files = remember(j.files) { runCatching { repo.json.decodeFromString(ListSerializer(SavedFile.serializer()), j.files) }.getOrDefault(emptyList()) }
     when (j.state) {
         Status.DONE -> {
-            LaunchedEffect(Unit) { if (autoClose) { delay(3000); onClose() } }
+            var several by remember { androidx.compose.runtime.mutableStateOf<DownloadJob?>(null) }
+            LaunchedEffect(several) { if (autoClose && several == null) { delay(if (j.error != null) 8000 else 3000); onClose() } }
+            several?.let { androidx.compose.ui.window.Dialog({ several = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) { FilesSheet(it) { several = null } } }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(42.dp).background(c.goodBg, CircleShape), contentAlignment = Alignment.Center) { Icon(Lucide.Check, null, tint = c.goodInk, modifier = Modifier.size(20.dp)) }
                 Column(Modifier.weight(1f)) {
                     Text("Saved · ${sizeText(files.sumOf { it.size })}", style = MaterialTheme.typography.titleMedium, color = c.ink)
                     Text(files.firstOrNull()?.folder ?: "", style = MaterialTheme.typography.bodySmall, color = c.soft)
+                    // Said when another quality than the picked one had to be saved.
+                    j.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.soft) }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryButton("Share", { files.firstOrNull()?.let { shareFiles(context, files) } }, Modifier.weight(1f), soft = true)
-                PrimaryButton("Open", { files.firstOrNull()?.let { openFile(context, it) } }, Modifier.weight(1f))
+                PrimaryButton("Open", { openJob(context, j) { several = it } }, Modifier.weight(1f))
             }
         }
         Status.FAILED, Status.CANCELED -> {
@@ -367,6 +451,15 @@ private fun Downloading(phase: Phase.Downloading, onClose: () -> Unit, autoClose
                 Phase.Problem(if (j.state == Status.CANCELED) "Canceled" else "Download failed", j.error ?: "The download was stopped."),
                 onClose, {}, onRetry = { scope.launch { repo.retry(j) } },
             )
+        }
+        Status.PAUSED -> {
+            Text("Paused at ${(j.progress * 100).toInt()}%", style = MaterialTheme.typography.titleMedium, color = c.ink)
+            Text(j.title, style = MaterialTheme.typography.bodyMedium, color = c.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ProgressBar(j.progress)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("Close", onClose, Modifier.weight(1f))
+                PrimaryButton("Resume", { Jobs.resume(context, j.id) }, Modifier.weight(1f), icon = MoreIcons.Play)
+            }
         }
         else -> {
             Row(horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -388,6 +481,7 @@ private fun Downloading(phase: Phase.Downloading, onClose: () -> Unit, autoClose
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryButton("Cancel", { Jobs.cancel(context, j.id) }, Modifier.weight(1f))
+                SecondaryButton("Pause", { Jobs.pause(context, j.id) }, Modifier.weight(1f))
                 SecondaryButton("Hide", onClose, Modifier.weight(1f), soft = true)
             }
         }
@@ -395,11 +489,22 @@ private fun Downloading(phase: Phase.Downloading, onClose: () -> Unit, autoClose
 }
 
 fun progressLine(j: DownloadJob): String = when {
-    j.state == Status.QUEUED -> "Waiting for the download before it…"
+    j.state == Status.QUEUED -> "Waiting for its turn…"
+    j.state == Status.PAUSED -> "Paused at ${(j.progress * 100).toInt()}%"
     j.itemCount > 1 -> "${(j.itemsDone + 1).coerceAtMost(j.itemCount)} of ${j.itemCount} · ${(j.progress * 100).toInt()}%"
     j.bytesTotal > 0 -> "${sizeText((j.bytesTotal * j.progress).toLong())} of ${sizeText(j.bytesTotal)}" + (j.speed?.let { " · $it" } ?: "")
     else -> "${(j.progress * 100).toInt()}%" + (j.speed?.let { " · $it" } ?: "")
 }
+
+/** The error text with the app and Android versions, ready to paste. No account details are in it. */
+private fun copyDetails(context: Context, detail: String) {
+    val text = "Fitch ${com.chanuka.fitch.BuildConfig.VERSION_NAME}, Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n$detail"
+    (context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Fitch details", text))
+}
+
+/** Where a download goes: your own folder, or the normal one. */
+private fun saveFolder(context: Context, folder: String): String =
+    Repo.get(context).prefs.settings.value.saveTree?.let { com.chanuka.fitch.storage.Saver.folderName(it) + "/" + folder } ?: "Download/Fitch/$folder"
 
 fun openFile(context: Context, f: SavedFile) {
     val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(f.uri), f.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -2,6 +2,14 @@ package com.chanuka.fitch.engine
 
 /** yt-dlp's YouTube settings, in one place (yt-dlp keeps only the last --extractor-args for a site). */
 object YtDlpArgs {
+    /**
+     * youtubedl-android always passes "--ffmpeg-location", but Fitch has no FFmpeg. The yt-dlp inside the app
+     * (2025.11.12) then believes FFmpeg is there, tries to join video and sound with it and stops with
+     * "'NoneType' object has no attribute 'lower'". The last value wins, and commands come after options,
+     * so this empty one makes yt-dlp leave the two files for [com.chanuka.fitch.storage.Merger].
+     */
+    val NO_FFMPEG = listOf("--ffmpeg-location", "")
+
     fun youtube(site: Site, fast: Boolean, dashy: Boolean): String? {
         if (site != Site.YOUTUBE) return null
         val parts = buildList {

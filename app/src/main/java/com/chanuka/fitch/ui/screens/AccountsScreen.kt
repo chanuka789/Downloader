@@ -47,6 +47,7 @@ fun AccountsScreen() {
     val context = LocalContext.current
     val repo = remember { Repo.get(context) }
     val status by repo.sessions.status.collectAsState()
+    val settings by repo.prefs.settings.collectAsState()
 
     LazyColumn(
         Modifier.fillMaxSize().statusBarsPadding(),
@@ -58,6 +59,7 @@ fun AccountsScreen() {
         listOf(Site.INSTAGRAM to listOf(Color(0xFFF2B27F), Color(0xFFC05F3B)), Site.FACEBOOK to listOf(Color(0xFF8FA8D8), Color(0xFF4F6E91))).forEach { (site, colors) ->
             item {
                 val on = status[site] == true
+                val expired = on && site.name in settings.expired
                 val session = remember(on) { if (on) repo.sessions.get(site) else null }
                 FitchCard(Modifier.widthIn(max = 640.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
@@ -67,8 +69,8 @@ fun AccountsScreen() {
                         Column(Modifier.weight(1f)) {
                             Text(site.label, style = MaterialTheme.typography.titleMedium, color = c.ink)
                             Text(
-                                if (on) "Signed in" + (session?.name?.let { " as $it" } ?: "") else "Not signed in",
-                                style = MaterialTheme.typography.bodyMedium, color = if (on) c.goodInk else c.soft,
+                                if (expired) "${site.label} ended this sign-in" else if (on) "Signed in" + (session?.name?.let { " as $it" } ?: "") else "Not signed in",
+                                style = MaterialTheme.typography.bodyMedium, color = if (expired) c.dangerInk else if (on) c.goodInk else c.soft,
                             )
                             if (on && session != null) Text(
                                 "Since " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(session.savedAt)),
@@ -77,7 +79,8 @@ fun AccountsScreen() {
                         }
                     }
                     Row(Modifier.padding(top = 14.dp)) {
-                        if (on) SecondaryButton("Sign out", { repo.sessions.signOut(site) }, Modifier.fillMaxWidth(), danger = true)
+                        if (expired) PrimaryButton("Sign in again", { context.startActivity(SignInActivity.intent(context, site)) }, Modifier.fillMaxWidth())
+                        else if (on) SecondaryButton("Sign out", { repo.sessions.signOut(site) }, Modifier.fillMaxWidth(), danger = true)
                         else PrimaryButton("Sign in to ${site.label}", { context.startActivity(SignInActivity.intent(context, site)) }, Modifier.fillMaxWidth())
                     }
                 }

@@ -53,10 +53,12 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
                 runCatching { com.yausername.aria2c.Aria2c.getInstance().init(context) }
                 started = true
                 _state.value = EngineState.Ready(runCatching { YoutubeDL.getInstance().version(context) }.getOrNull())
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Errors too (not only exceptions): a broken engine must show a message, never close the app.
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 lastError = (fixNotes.map { "Note: $it" } + generateSequence<Throwable>(e) { it.cause }.take(5)
                     .map { "${it.javaClass.simpleName}: ${it.message}" }).joinToString("\n")
-                _state.value = EngineState.Failed(e.message ?: "The download engine could not start.")
+                _state.value = EngineState.Failed(e.message ?: e.javaClass.simpleName)
                 throw ReadProblem.Failed("The download engine could not start. Open Settings → Engine check and tap Repair engine.", lastError)
             }
         }
@@ -92,6 +94,8 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
             addOption("--socket-timeout", "20")
             if (cookieFile != null) addOption("--cookies", cookieFile.absolutePath)
             if (userAgent != null) addOption("--add-header", "User-Agent:$userAgent")
+            // Without this Instagram answers data requests with its web page (see Instagram.igHeaders).
+            if (site == Site.INSTAGRAM) addOption("--add-header", "Sec-Fetch-Site:same-origin")
             // Without Turbo, split YouTube files into parts so yt-dlp can fetch 8 at once. (aria2c needs whole files.)
             YtDlpArgs.youtube(site, fast, dashy = !turbo())?.let { addOption("--extractor-args", it) }
         }
@@ -101,15 +105,30 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
             // Stopped on purpose (popup closed, or the download took over): not an error to show.
             throw kotlinx.coroutines.CancellationException("Reading stopped")
         } catch (e: YoutubeDLException) {
-            throw YtDlpErrors.classify(e.message ?: "", site, signedIn = cookieFile != null)
+            throw YtDlpErrors.classify(e.message ?: "", site, signedIn = cookieFile != null, url = url)
         }
-        val preview = YtDlpJson.parse(res.out, url, site)
+        val preview = YtDlpJson.parse(res.out, url, site, av1Mp4 = PhoneCan.av1Mp4)
+            .let { if (site == Site.FACEBOOK) RealSizes.of(it, YtDlpJson.addresses(res.out)) else it }
         val saved = runCatching {
             val dir = File(context.cacheDir, "info").apply { mkdirs() }
             val start = res.out.indexOf('{')
             File(dir, "${processId.filter { it.isLetterOrDigit() || it == '-' }}-${System.nanoTime()}.json").apply { writeText(res.out.substring(start)) }.absolutePath
         }.getOrNull()
         preview.copy(infoJson = saved)
+    }
+
+    /** The videos of a YouTube playlist (titles only, so it is quick), at most 200. */
+    suspend fun playlist(url: String, processId: String): Playlist = withContext(Dispatchers.IO) {
+        ensureStarted()
+        val req = YoutubeDLRequest(url).apply {
+            addOption("-J"); addOption("--flat-playlist"); addOption("--playlist-end", "200"); addOption("--socket-timeout", "20"); addOption("--cache-dir", cacheDir)
+        }
+        val res = try { YoutubeDL.getInstance().execute(req, processId, null) } catch (e: YoutubeDL.CanceledException) {
+            throw kotlinx.coroutines.CancellationException("Reading stopped")
+        } catch (e: YoutubeDLException) {
+            throw YtDlpErrors.classify(e.message ?: "", Site.YOUTUBE, signedIn = false)
+        }
+        YtDlpJson.playlist(res.out)
     }
 
     /** Removes saved page readings older than two hours (the links inside them expire). */
@@ -134,6 +153,7 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
         val req = if (info != null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(r.url)
         if (info == null) YtDlpArgs.youtube(r.site, fast = false, dashy = !r.turbo)?.let { req.addOption("--extractor-args", it) }
         Formats.options(r, outDir.absolutePath, cookieFile?.absolutePath, userAgent, info?.absolutePath, cacheDir).forEach { (k, v) -> if (v == null) req.addOption(k) else req.addOption(k, v) }
+        req.addCommands(YtDlpArgs.NO_FFMPEG)
         try {
             val scope = this
             YoutubeDL.getInstance().execute(req, processId) { progress, eta, line ->
@@ -143,9 +163,9 @@ class Engines(private val context: Context, private val turbo: () -> Boolean = {
         } catch (e: YoutubeDL.CanceledException) {
             throw kotlinx.coroutines.CancellationException("Canceled")
         } catch (e: YoutubeDLException) {
-            throw YtDlpErrors.classify(e.message ?: "", r.site, signedIn = cookieFile != null)
+            throw YtDlpErrors.classify(e.message ?: "", r.site, signedIn = cookieFile != null, url = r.url)
         }
-        outDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && it.length() > 0 }?.sortedBy { it.name }
+        outDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && !it.name.endsWith(".aria2") && it.length() > 0 }?.sortedBy { it.name }
             ?: emptyList()
     }
 

@@ -4,11 +4,18 @@ A personal Android app, written in Kotlin with Jetpack Compose, that downloads v
 
 - Full plan: [docs/PLAN.md](docs/PLAN.md)
 - Design: the same design system as Tally (gmail-budget-tracker).
-- Download engine based on Seal by JunkFood02 (GPL-3.0), using yt-dlp and ffmpeg (through youtubedl-android), plus Fitch's own Instagram and Facebook readers.
+- Download engine based on Seal by JunkFood02 (GPL-3.0), using yt-dlp (through youtubedl-android) and Android's own MediaMuxer, plus Fitch's own Instagram and Facebook readers.
 
-## Status
+## What it does
 
-Version 1.0.0 is built: share popup, video/audio/photo downloads, Instagram and Facebook sign-in, downloads list, app lock. It still needs its first test on a real phone (see the checklist at the end of the plan).
+- Share a link to Fitch from any app: pick video, sound or photos and the quality, and the file is saved.
+- Instagram and Facebook posts, stories and highlights with your own sign-in (kept encrypted on the phone).
+- Several links at once, YouTube playlists and subtitles, pause and resume, Wi-Fi only, your own save folder.
+- A gallery of your downloads with search, filters and Undo.
+
+## Tests
+
+Every push runs the unit tests and a release build, and **Phone test** runs Fitch in an Android 11 and an Android 14 emulator: joining video and sound, a fresh install, the share popup and a whole download. Its screenshots are attached to each run.
 
 Signed release APKs are on the [Releases page](https://github.com/chanuka789/Downloader/releases). Install `Fitch-<version>-arm64-v8a.apk` on almost any modern phone.
 

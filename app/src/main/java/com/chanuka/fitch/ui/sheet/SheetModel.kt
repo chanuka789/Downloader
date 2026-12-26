@@ -13,6 +13,7 @@ import com.chanuka.fitch.engine.Mode
 import com.chanuka.fitch.engine.Preview
 import com.chanuka.fitch.engine.ReadProblem
 import com.chanuka.fitch.engine.Site
+import com.chanuka.fitch.engine.heightFor
 import com.chanuka.fitch.engine.sizeText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -23,6 +24,9 @@ sealed interface Phase {
     data class Reading(val peek: com.chanuka.fitch.engine.Peek? = null, val starting: String? = null) : Phase
     data class Ready(val preview: Preview) : Phase
     data class Problem(val title: String, val text: String, val signInSite: Site? = null, val detail: String? = null) : Phase
+    /** Several links, or a playlist: tick what you want. */
+    data class Several(val title: String, val rows: List<Row>, val playlist: Boolean) : Phase
+    data class Row(val link: com.chanuka.fitch.engine.LinkInfo, val title: String, val thumbnail: String?, val durationSec: Double?, val savedBefore: Boolean)
     data class Downloading(val jobId: Long, val autoStarted: String? = null) : Phase
 }
 
@@ -40,6 +44,16 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
     var rememberChoice by mutableStateOf(false)
     var site by mutableStateOf(Site.OTHER)
         private set
+    /** Ticked rows and the one quality choice, for several links or a playlist. */
+    var picked by mutableStateOf(setOf<Int>())
+    var batch by mutableStateOf(Choice())
+    /** A finished download of the same post or video. */
+    var savedBefore by mutableStateOf<com.chanuka.fitch.data.DownloadJob?>(null)
+        private set
+    /** The playlist the shared video is in, to offer it. */
+    var playlistUrl by mutableStateOf<String?>(null)
+        private set
+    var subs by mutableStateOf<String?>(null)
     private var reading: Job? = null
     private val processId = "preview-${System.nanoTime()}"
     private var lastText: String? = null
@@ -47,7 +61,11 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
     fun load(text: String?) {
         lastText = text
         reading?.cancel()
-        val url = Links.firstUrl(text)
+        savedBefore = null; playlistUrl = null; subs = null
+        val urls = Links.allUrls(text)
+        if (urls.size > 1) { several(urls); return }
+        val url = urls.firstOrNull()
+        if (url != null && Links.isOnlyPlaylist(url)) { openPlaylist(url); return }
         val link = url?.let { Links.parse(it) }
         if (link == null) {
             phase = Phase.Problem("No link found", "Share or paste a link that starts with https://")
@@ -55,6 +73,7 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
         }
         site = link.site
         lastLink = link
+        playlistUrl = Links.playlist(link.url)
         phase = Phase.Reading()
         val social = link.site == Site.INSTAGRAM || link.site == Site.FACEBOOK
         // A quick first look (YouTube title and picture) in under a second.
@@ -69,6 +88,7 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
             try {
                 val p = repo.resolver.read(link, processId)
                 applyDefaults(p)
+                savedBefore = repo.savedBefore()[Links.key(p.url)]
                 phase = Phase.Ready(p)
                 pending?.let { c -> applyChoice(p, c); download() }
             } catch (e: ReadProblem) {
@@ -76,14 +96,63 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
                 showProblem(e)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Anything else, errors included: show it in the popup instead of closing the app.
                 if (phase is Phase.Downloading) return@launch
                 phase = Phase.Problem("Couldn't read this link", e.message ?: "Something went wrong. Try again.", detail = e.javaClass.simpleName)
             }
         }
     }
 
+    private fun usual() = repo.prefs.settings.value.defaults.normal().let { d -> d.copy(height = listOf(1080, 720, 480).firstOrNull { it <= d.height } ?: 480) }
+
+    private fun several(urls: List<String>) {
+        phase = Phase.Reading()
+        site = Site.OTHER
+        pending = null
+        reading = scope.launch {
+            val before = repo.savedBefore()
+            val rows = urls.mapNotNull { Links.parse(it) }.map { l ->
+                Phase.Row(l, l.url.removePrefix("https://").removePrefix("www."), null, null, Links.key(l.url) in before)
+            }
+            show("${rows.size} links", rows, playlist = false)
+        }
+    }
+
+    /** Lists a playlist's videos. */
+    fun openPlaylist(url: String) {
+        reading?.cancel()
+        phase = Phase.Reading()
+        site = Site.YOUTUBE
+        pending = null
+        reading = scope.launch {
+            try {
+                val list = repo.engines.playlist(url, processId)
+                val before = repo.savedBefore()
+                show(list.title, list.videos.mapNotNull { v -> Links.parse(v.url)?.let { Phase.Row(it, v.title, v.thumbnail, v.durationSec, Links.key(v.url) in before) } }, playlist = true)
+            } catch (e: ReadProblem) {
+                showProblem(e)
+            }
+        }
+    }
+
+    /** What you saved before starts without a tick, so nothing is saved twice by mistake. */
+    private fun show(title: String, rows: List<Phase.Row>, playlist: Boolean) {
+        picked = rows.indices.filter { !rows[it].savedBefore }.toSet()
+        batch = usual()
+        phase = Phase.Several(title, rows, playlist)
+    }
+
+    fun downloadSeveral(p: Phase.Several) {
+        val rows = picked.sorted().mapNotNull { p.rows.getOrNull(it) }
+        val choice = batch
+        repo.appScope.launch {
+            repo.startAll(rows.map { r -> r.link to com.chanuka.fitch.engine.PlaylistVideo(r.link.url, r.title, r.thumbnail, r.durationSec) }, choice)
+        }
+    }
+
     private fun showProblem(e: ReadProblem) {
+        if (e is ReadProblem.SignInNeeded) repo.accounts.signedOut(e)
         phase = when (e) {
             is ReadProblem.SignInNeeded -> Phase.Problem("Sign in needed", e.message ?: "", e.site, e.detail)
             is ReadProblem.Offline -> Phase.Problem("No internet", e.message ?: "", detail = e.detail)
@@ -113,7 +182,7 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
     private fun applyChoice(p: Preview, c: Choice) {
         if (p.engine == EngineKind.DIRECT) return
         mode = if (c.mode == "AUDIO" || p.videoOptions.isEmpty()) Mode.AUDIO else Mode.VIDEO
-        height = p.videoOptions.firstOrNull { it.height <= c.height }?.height ?: p.videoOptions.lastOrNull()?.height ?: 0
+        height = p.videoOptions.heightFor(c.height)
         container = c.container
         audioFormat = p.audioOptions.firstOrNull { it.format == c.audioFormat }?.format ?: p.audioOptions.firstOrNull()?.format ?: c.audioFormat
     }
@@ -125,10 +194,11 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
         val c = s.remembered(p.site) ?: s.defaults.normal()
         rememberChoice = s.remembered(p.site) != null
         selected = p.preselected
-        if (p.engine == EngineKind.DIRECT) { mode = Mode.PHOTO; return }
+        // Photos and videos from direct links: the best quality, unless you pick another one.
+        if (p.engine == EngineKind.DIRECT) { mode = Mode.PHOTO; height = directQualities(p).firstOrNull() ?: 0; return }
         mode = if (p.videoOptions.isEmpty() || c.mode == "AUDIO") Mode.AUDIO else Mode.VIDEO
         // The saved height, or the nearest lower one this video has.
-        height = p.videoOptions.firstOrNull { it.height <= c.height }?.height ?: p.videoOptions.lastOrNull()?.height ?: 0
+        height = p.videoOptions.heightFor(c.height)
         container = c.container
         audioFormat = p.audioOptions.firstOrNull { it.format == c.audioFormat }?.format ?: p.audioOptions.firstOrNull()?.format ?: c.audioFormat
         bitrate = c.bitrate
@@ -166,10 +236,11 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
         p.engine == EngineKind.DIRECT -> {
             val items = selected.mapNotNull { p.items.getOrNull(it) }
             val ph = items.count { !it.isVideo }; val vi = items.size - ph
-            listOfNotNull(ph.takeIf { it > 0 }?.let { "$it photo" + if (it > 1) "s" else "" }, vi.takeIf { it > 0 }?.let { "$it video" + if (it > 1) "s" else "" }).joinToString(", ")
+            val q = if (vi > 0 && height > 0 && directQualities(p).isNotEmpty()) " · ${height}p" else ""
+            listOfNotNull(ph.takeIf { it > 0 }?.let { "$it photo" + if (it > 1) "s" else "" }, vi.takeIf { it > 0 }?.let { "$it video" + (if (it > 1) "s" else "") + q }).joinToString(", ")
         }
         mode == Mode.AUDIO -> audioFormat + (p.audioOptions.firstOrNull { it.format == audioFormat }?.kbps?.let { " · $it kbps" } ?: "")
-        else -> "${if (height > 0) "${height}p" else "Best"} · $container"
+        else -> "${if (height > 0) "${height}p" else if (p.videoOptions.size > 1) "HD file" else "Best"} · $container"
     }
 
     fun download() {
@@ -177,12 +248,15 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
         val req = if (p.engine == EngineKind.DIRECT) {
             val items = selected.sorted().mapNotNull { p.items.getOrNull(it) }
             if (items.isEmpty()) return
-            DownloadRequest(url = p.url, site = p.site, title = p.title, thumbnail = p.thumbnail, engine = "DIRECT", items = items, author = p.author)
+            DownloadRequest(url = p.url, site = p.site, title = p.title, thumbnail = p.thumbnail, engine = "DIRECT", items = items, author = p.author, height = height)
         } else {
             DownloadRequest(
                 url = p.url, site = p.site, title = p.title, thumbnail = p.thumbnail, engine = "YTDLP",
                 mode = if (mode == Mode.AUDIO) "AUDIO" else "VIDEO", height = height, container = container,
                 audioFormat = audioFormat, bitrate = bitrate, author = p.author, useSignIn = p.usedSignIn, infoJson = p.infoJson, turbo = repo.prefs.settings.value.turboNow,
+                // The exact files for the quality you picked, so the saved video is that quality.
+                subs = subs.takeIf { mode != Mode.AUDIO },
+                formatId = if (mode == Mode.AUDIO) null else p.videoOptions.firstOrNull { it.height == height }?.let { if (container == "WEBM") it.webm else it.mp4 },
             )
         }
         if (p.engine == EngineKind.YTDLP) {
@@ -197,6 +271,13 @@ class SheetModel(private val repo: Repo, private val scope: CoroutineScope) {
             val id = repo.start(req, summary)
             phase = Phase.Downloading(id, auto)
         }
+    }
+
+    /** The video qualities of the selected direct-link videos (short side, best first); empty when there is no choice. */
+    fun directQualities(p: Preview, only: Set<Int>? = null): List<Int> {
+        val videos = p.items.filterIndexed { i, it -> it.isVideo && (only == null || i in only) }
+        val all = videos.flatMap { v -> v.variants.map { it.height } }.filter { it > 0 }.distinct().sortedDescending()
+        return if (all.size > 1) all.take(6) else emptyList()
     }
 
     fun sizeLine(p: Preview): String = when {

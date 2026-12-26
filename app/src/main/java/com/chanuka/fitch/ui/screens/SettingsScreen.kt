@@ -63,6 +63,14 @@ fun SettingsScreen() {
     val engine by repo.engines.state.collectAsState()
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
+    val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            // Android remembers this permission until you take it back.
+            context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            repo.prefs.update { it.copy(saveTree = uri.toString()) }
+        }
+    }
+    var checking by remember { mutableStateOf<String?>(null) }
     var confirmWipe by remember { mutableStateOf(false) }
     var engineCheck by remember { mutableStateOf(false) }
     var battery by remember { mutableStateOf(batteryLimited(context)) }
@@ -111,6 +119,18 @@ fun SettingsScreen() {
                     leading = { IconTile(Lucide.Zap) },
                     trailing = { FitchToggle(s.turbo, { v -> repo.prefs.update { it.copy(turbo = v, turboFailedAt = 0) } }) },
                 )
+                ThinDivider()
+                ListRow("Download on Wi-Fi only", subtitle = "Saves mobile data. Downloads wait until you are on Wi-Fi.", leading = { IconTile(MoreIcons.Globe) },
+                    trailing = { FitchToggle(s.wifiOnly, { v -> repo.prefs.update { it.copy(wifiOnly = v) }; scope.launch { if (repo.db.downloads().waiting() > 0) Jobs.kick(context, restart = true) } }) })
+            }
+        }
+
+        item { SectionHeader("Save folder", Modifier.widthIn(max = 640.dp)) }
+        item {
+            ListCard(Modifier.widthIn(max = 640.dp)) {
+                ListRow(s.saveTree?.let { com.chanuka.fitch.storage.Saver.folderName(it) } ?: "Download/Fitch", subtitle = if (s.saveTree == null) "Audio goes to Music/Fitch. Tap to choose your own folder." else "Everything is saved here, in a folder for each site.",
+                    leading = { IconTile(MoreIcons.Folder) }, chevron = s.saveTree == null, onClick = { runCatching { pickFolder.launch(null) } },
+                    trailing = if (s.saveTree == null) null else ({ SecondaryButton("Reset", { repo.prefs.update { it.copy(saveTree = null) } }) }))
             }
         }
 
@@ -183,6 +203,22 @@ fun SettingsScreen() {
             }
         }
 
+        item { SectionHeader("Fitch updates", Modifier.widthIn(max = 640.dp)) }
+        item {
+            ListCard(Modifier.widthIn(max = 640.dp)) {
+                ListRow("Fitch ${BuildConfig.VERSION_NAME}", subtitle = checking ?: s.newVersion?.let { "Version $it is ready" } ?: "Looks on GitHub for new versions", leading = { IconTile(Lucide.Download) },
+                    trailing = {
+                        if (s.newVersion != null) SecondaryButton("Get it", { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(com.chanuka.fitch.data.Updates.PAGE))) } }, soft = true)
+                        else SecondaryButton("Check", {
+                            checking = "Checking…"
+                            scope.launch { val ok = repo.updates.check(now = true); checking = if (!ok) "Couldn't check. Try again later." else if (repo.prefs.settings.value.newVersion == null) "No newer version on GitHub" else null }
+                        }, soft = true)
+                    })
+                ThinDivider()
+                ListRow("Tell me about new versions", leading = { IconTile(Lucide.Bell) }, trailing = { FitchToggle(s.updateAlerts, { v -> repo.prefs.update { it.copy(updateAlerts = v) } }) })
+            }
+        }
+
         item { SectionHeader("About", Modifier.widthIn(max = 640.dp)) }
         item {
             FitchCard(Modifier.widthIn(max = 640.dp)) {
@@ -216,6 +252,7 @@ fun SettingsScreen() {
                     Sessions.cleanCookieFiles(context)
                     CookieManager.getInstance().removeAllCookies(null)
                     WebStorage.getInstance().deleteAllData()
+                    com.chanuka.fitch.storage.Thumbs.wipe(context)
                     context.cacheDir.deleteRecursively()
                     message = "All data was deleted."
                 }

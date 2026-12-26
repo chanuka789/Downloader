@@ -45,7 +45,9 @@ class ShareActivity : FragmentActivity() {
         setContent {
             FitchTheme {
                 val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-                LaunchedEffect(Unit) {
+                // Asked only after unlocking: the permission question would otherwise cancel the
+                // fingerprint prompt, and the popup closed before it showed (fresh install).
+                if (unlocked.value) LaunchedEffect(Unit) {
                     if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this@ShareActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                         askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
