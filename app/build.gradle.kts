@@ -121,6 +121,7 @@ dependencies {
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.aria2c)
     implementation(libs.youtubedl.common)
+    implementation(libs.androidx.webkit)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

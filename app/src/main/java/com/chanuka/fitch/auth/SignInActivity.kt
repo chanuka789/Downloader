@@ -79,7 +79,10 @@ class SignInActivity : ComponentActivity() {
                 return !(url.scheme == "https" && allowed(url.host ?: ""))
             }
 
-            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { bar.visibility = android.view.View.VISIBLE }
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                bar.visibility = android.view.View.VISIBLE
+                if (noPasskeysLate) view.evaluateJavascript(SignInUa.NO_PASSKEYS, null)
+            }
 
             override fun onPageFinished(view: WebView, url: String) {
                 bar.visibility = android.view.View.GONE
@@ -103,6 +106,13 @@ class SignInActivity : ComponentActivity() {
                 show("This connection isn't secure, so Fitch stopped it. Check the phone's date and time, and avoid public Wi-Fi.")
             }
         }
+        // No passkeys here: an in-app browser can't use them (and on phones without Google services
+        // they can't work at all), so Instagram and Facebook would stop at "confirm that it's you".
+        // Hiding passkey support makes them show the normal password sign-in instead.
+        val origins = setOf("https://*.instagram.com", "https://instagram.com", "https://*.facebook.com", "https://facebook.com")
+        if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, SignInUa.NO_PASSKEYS, origins)
+        } else noPasskeysLate = true
         // Also check every second while this screen is open.
         poll = object : Runnable {
             override fun run() { checkSignedIn(); if (!saved) web.postDelayed(this, 1000) }
@@ -113,6 +123,7 @@ class SignInActivity : ComponentActivity() {
 
     private lateinit var problem: android.widget.TextView
     private var poll: Runnable? = null
+    private var noPasskeysLate = false
 
     private fun show(text: String) { problem.text = text; problem.visibility = android.view.View.VISIBLE }
 
@@ -166,5 +177,10 @@ class SignInActivity : ComponentActivity() {
 
 /** The in-app browser's name, made to look like the phone's normal Chrome-based browser. */
 object SignInUa {
+    /** Runs before the page's own scripts: the page sees no passkey (WebAuthn) support. */
+    const val NO_PASSKEYS = """(function(){try{Object.defineProperty(window,'PublicKeyCredential',{value:undefined,configurable:false,writable:false});}catch(e){}
+try{if(navigator.credentials){var no=function(){return Promise.reject(new DOMException('Passkeys are not available here','NotAllowedError'));};
+Object.defineProperty(navigator.credentials,'get',{value:no});Object.defineProperty(navigator.credentials,'create',{value:no});}}catch(e){}})();"""
+
     fun browserLike(ua: String): String = ua.replace("; wv)", ")").replace(Regex("""Version/\d+(\.\d+)*\s"""), "")
 }
