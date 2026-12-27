@@ -52,6 +52,12 @@ class SignInActivity : ComponentActivity() {
             setBackgroundColor(0xFFFBEFD0.toInt()); setTextColor(0xFF8A5A12.toInt()); textSize = 14f
             setPadding(36, 28, 36, 28); visibility = android.view.View.GONE
             setOnClickListener { visibility = android.view.View.GONE; web.reload() }
+            setOnLongClickListener {
+                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Fitch sign-in log", pageLog.joinToString("\n")))
+                android.widget.Toast.makeText(this@SignInActivity, "Page log copied. Paste it in your message.", android.widget.Toast.LENGTH_LONG).show()
+                true
+            }
         }
         setContentView(FrameLayout(this).apply {
             fitsSystemWindows = true
@@ -72,9 +78,19 @@ class SignInActivity : ComponentActivity() {
             userAgentString = SignInUa.browserLike(userAgentString)
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+        log("Web engine: " + (runCatching { WebView.getCurrentWebViewPackage()?.let { "${it.packageName} ${it.versionName}" } }.getOrNull() ?: "unknown") +
+            ", early script: " + androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
+        web.webChromeClient = object : android.webkit.WebChromeClient() {
+            override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                if (m.messageLevel() != android.webkit.ConsoleMessage.MessageLevel.LOG || m.message().startsWith("[fitch]"))
+                    log("${m.messageLevel()}: ${m.message().take(160)} (${SignInUa.safeUrl(m.sourceId())}:${m.lineNumber()})")
+                return true
+            }
+        }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
+                if (!(url.scheme == "https" && allowed(url.host ?: ""))) log("Blocked opening: ${url.scheme}://${url.host ?: ""}")
                 // Stay on Instagram / Facebook pages only, over HTTPS.
                 return !(url.scheme == "https" && allowed(url.host ?: ""))
             }
@@ -87,6 +103,7 @@ class SignInActivity : ComponentActivity() {
             override fun onPageCommitVisible(view: WebView, url: String) { view.evaluateJavascript(SignInUa.NO_PASSKEYS, null) }
 
             override fun onPageFinished(view: WebView, url: String) {
+                log("Page: ${SignInUa.safeUrl(url)}")
                 view.evaluateJavascript(SignInUa.NO_PASSKEYS, null)
                 bar.visibility = android.view.View.GONE
                 checkSignedIn()
@@ -96,10 +113,12 @@ class SignInActivity : ComponentActivity() {
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) { checkSignedIn() }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                log("Load failed: ${SignInUa.safeUrl(request.url.toString())} - ${error.description}")
                 if (request.isForMainFrame) show("The page didn't load (${error.description}). Check your internet, then tap here to try again.")
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
+                log("HTTP ${response.statusCode}: ${SignInUa.safeUrl(request.url.toString())}")
                 if (request.isForMainFrame && response.statusCode >= 400) show("${site.label} answered with error ${response.statusCode}. Tap here to try again.")
             }
 
@@ -112,7 +131,7 @@ class SignInActivity : ComponentActivity() {
         // No passkeys here: an in-app browser can't use them (and on phones without Google services
         // they can't work at all), so Instagram and Facebook would stop at "confirm that it's you".
         // Hiding passkey support makes them show the normal password sign-in instead.
-        val origins = setOf("https://*.instagram.com", "https://instagram.com", "https://*.facebook.com", "https://facebook.com")
+        val origins = setOf("https://*.instagram.com", "https://instagram.com", "https://*.facebook.com", "https://facebook.com", "https://*.meta.com", "https://meta.com")
         if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, SignInUa.NO_PASSKEYS, origins)
         } else noPasskeysLate = true
@@ -126,7 +145,7 @@ class SignInActivity : ComponentActivity() {
                 val now = web.url
                 if (now != lastUrl) { lastUrl = now; sameSince = System.currentTimeMillis() }
                 else if (web.progress < 100 && System.currentTimeMillis() - sameSince > 15_000 && problem.visibility != android.view.View.VISIBLE) {
-                    show("Stuck on this page? Tap here to reload it.")
+                    show("Stuck on this page? Tap here to reload it. Long-press to copy a page log.")
                 }
                 web.postDelayed(this, 1000)
             }
@@ -139,6 +158,9 @@ class SignInActivity : ComponentActivity() {
     private var poll: Runnable? = null
     private var noPasskeysLate = false
     private var lastUrl: String? = null
+    /** What happened on the sign-in pages (no passwords or cookies; addresses without their codes). */
+    private val pageLog = ArrayDeque<String>()
+    private fun log(line: String) { if (pageLog.size >= 60) pageLog.removeFirst(); pageLog.addLast(line) }
     private var sameSince = System.currentTimeMillis()
 
     private fun show(text: String) { problem.text = text; problem.visibility = android.view.View.VISIBLE }
@@ -193,9 +215,12 @@ class SignInActivity : ComponentActivity() {
 
 /** The in-app browser's name, made to look like the phone's normal Chrome-based browser. */
 object SignInUa {
+    /** An address without its query or fragment, so no codes or tokens end up in the log. */
+    fun safeUrl(u: String?): String = (u ?: "").substringBefore('?').substringBefore('#').take(120)
+
     /** Runs before the page's own scripts: the page sees no passkey (WebAuthn) support. */
-    const val NO_PASSKEYS = """(function(){if(window.__fitchNoPk)return;window.__fitchNoPk=true;
-var no=function(){return Promise.reject(new DOMException('The operation either timed out or was not allowed.','NotAllowedError'));};
+    const val NO_PASSKEYS = """(function(){if(window.__fitchNoPk)return;window.__fitchNoPk=true;console.log('[fitch] passkey fix on '+location.host+(window.PublicKeyCredential?'':' (no passkey support in this engine)'));
+var no=function(){console.log('[fitch] passkey request answered: not available');return Promise.reject(new DOMException('The operation either timed out or was not allowed.','NotAllowedError'));};
 var f=function(){return Promise.resolve(false);};
 try{var P=window.PublicKeyCredential;if(P){P.isUserVerifyingPlatformAuthenticatorAvailable=f;P.isConditionalMediationAvailable=f;if(P.getClientCapabilities)P.getClientCapabilities=function(){return Promise.resolve({});};}}catch(e){}
 try{var c=navigator.credentials;if(c){var g=c.get.bind(c),k=c.create.bind(c);

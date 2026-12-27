@@ -80,3 +80,9 @@ class SignInUaTest {
             com.chanuka.fitch.auth.SignInUa.browserLike(wv))
     }
 }
+
+class SignInLogTest {
+    @Test fun addressesLoseTheirCodes() {
+        assertEquals("https://www.instagram.com/accounts/login/two_factor", com.chanuka.fitch.auth.SignInUa.safeUrl("https://www.instagram.com/accounts/login/two_factor?code=123456&token=abc#x"))
+    }
+}
