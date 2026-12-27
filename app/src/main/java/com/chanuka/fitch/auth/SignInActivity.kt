@@ -51,7 +51,11 @@ class SignInActivity : ComponentActivity() {
         problem = android.widget.TextView(this).apply {
             setBackgroundColor(0xFFFBEFD0.toInt()); setTextColor(0xFF8A5A12.toInt()); textSize = 14f
             setPadding(36, 28, 36, 28); visibility = android.view.View.GONE
-            setOnClickListener { visibility = android.view.View.GONE; web.reload() }
+            setOnClickListener {
+                visibility = android.view.View.GONE
+                if (passkeyBlocked) { passkeyBlocked = false; clearBrowser(); web.loadUrl(if (site == Site.INSTAGRAM) "https://www.instagram.com/accounts/login/" else "https://m.facebook.com/login/") }
+                else web.reload()
+            }
             setOnLongClickListener {
                 (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
                     .setPrimaryClip(android.content.ClipData.newPlainText("Fitch sign-in log", pageLog.joinToString("\n")))
@@ -82,6 +86,7 @@ class SignInActivity : ComponentActivity() {
             ", early script: " + androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT))
         web.webChromeClient = object : android.webkit.WebChromeClient() {
             override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                if (m.message().contains("Refused to frame 'https://accounts.meta.com")) runOnUiThread { passkeyHelp() }
                 if (m.messageLevel() != android.webkit.ConsoleMessage.MessageLevel.LOG || m.message().startsWith("[fitch]"))
                     log("${m.messageLevel()}: ${m.message().take(160)} (${SignInUa.safeUrl(m.sourceId())}:${m.lineNumber()})")
                 return true
@@ -114,6 +119,7 @@ class SignInActivity : ComponentActivity() {
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
                 log("Load failed: ${SignInUa.safeUrl(request.url.toString())} - ${error.description}")
+                if (SignInUa.isPasskeyStep(request.url.toString())) passkeyHelp()
                 if (request.isForMainFrame) show("The page didn't load (${error.description}). Check your internet, then tap here to try again.")
             }
 
@@ -144,7 +150,7 @@ class SignInActivity : ComponentActivity() {
                 // Same page for 15 seconds while loading: offer a reload.
                 val now = web.url
                 if (now != lastUrl) { lastUrl = now; sameSince = System.currentTimeMillis() }
-                else if (web.progress < 100 && System.currentTimeMillis() - sameSince > 15_000 && problem.visibility != android.view.View.VISIBLE) {
+                else if (web.progress < 100 && System.currentTimeMillis() - sameSince > 15_000 && problem.visibility != android.view.View.VISIBLE && !passkeyBlocked) {
                     show("Stuck on this page? Tap here to reload it. Long-press to copy a page log.")
                 }
                 web.postDelayed(this, 1000)
@@ -162,6 +168,16 @@ class SignInActivity : ComponentActivity() {
     private val pageLog = ArrayDeque<String>()
     private fun log(line: String) { if (pageLog.size >= 60) pageLog.removeFirst(); pageLog.addLast(line) }
     private var sameSince = System.currentTimeMillis()
+
+    /** Instagram wants a passkey as the second step, which this phone's web engine can't open. */
+    private fun passkeyHelp() {
+        passkeyBlocked = true
+        show("${site.label} is asking for your passkey as the second sign-in step, and this phone's browser can't open passkeys. " +
+            "On another phone: Instagram → Accounts Center → Password and security → Two-factor authentication → choose SMS, WhatsApp or an " +
+            "authentication app, and remove the passkey from there. Then tap here to sign in again.")
+    }
+
+    private var passkeyBlocked = false
 
     private fun show(text: String) { problem.text = text; problem.visibility = android.view.View.VISIBLE }
 
@@ -215,6 +231,8 @@ class SignInActivity : ComponentActivity() {
 
 /** The in-app browser's name, made to look like the phone's normal Chrome-based browser. */
 object SignInUa {
+    fun isPasskeyStep(url: String): Boolean = url.contains("accounts.meta.com/passkey") || url.contains("/passkey/iframe/")
+
     /** An address without its query or fragment, so no codes or tokens end up in the log. */
     fun safeUrl(u: String?): String = (u ?: "").substringBefore('?').substringBefore('#').take(120)
 

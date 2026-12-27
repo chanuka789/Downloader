@@ -86,3 +86,10 @@ class SignInLogTest {
         assertEquals("https://www.instagram.com/accounts/login/two_factor", com.chanuka.fitch.auth.SignInUa.safeUrl("https://www.instagram.com/accounts/login/two_factor?code=123456&token=abc#x"))
     }
 }
+
+class PasskeyStepTest {
+    @Test fun detectsInstagramPasskeyWindow() {
+        assertTrue(com.chanuka.fitch.auth.SignInUa.isPasskeyStep("https://accounts.meta.com/passkey/iframe/assert/?x=1"))
+        assertFalse(com.chanuka.fitch.auth.SignInUa.isPasskeyStep("https://www.instagram.com/accounts/login/"))
+    }
+}
