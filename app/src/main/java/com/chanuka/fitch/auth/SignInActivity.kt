@@ -47,9 +47,17 @@ class SignInActivity : ComponentActivity() {
 
         web = WebView(this)
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
+        // A bar at the top that says what went wrong, instead of a blank page.
+        problem = android.widget.TextView(this).apply {
+            setBackgroundColor(0xFFFBEFD0.toInt()); setTextColor(0xFF8A5A12.toInt()); textSize = 14f
+            setPadding(36, 28, 36, 28); visibility = android.view.View.GONE
+            setOnClickListener { visibility = android.view.View.GONE; web.reload() }
+        }
         setContentView(FrameLayout(this).apply {
+            fitsSystemWindows = true
             addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 12))
+            addView(problem, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         })
         web.settings.apply {
             javaScriptEnabled = true          // Instagram's and Facebook's pages need it.
@@ -60,6 +68,8 @@ class SignInActivity : ComponentActivity() {
             javaScriptCanOpenWindowsAutomatically = false
             safeBrowsingEnabled = true
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            // Look like the phone's normal browser: some sites treat in-app browsers ("; wv") differently.
+            userAgentString = SignInUa.browserLike(userAgentString)
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.webViewClient = object : WebViewClient() {
@@ -75,9 +85,36 @@ class SignInActivity : ComponentActivity() {
                 bar.visibility = android.view.View.GONE
                 checkSignedIn()
             }
+
+            // Instagram and Facebook often finish signing in without loading a new page.
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) { checkSignedIn() }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                if (request.isForMainFrame) show("The page didn't load (${error.description}). Check your internet, then tap here to try again.")
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
+                if (request.isForMainFrame && response.statusCode >= 400) show("${site.label} answered with error ${response.statusCode}. Tap here to try again.")
+            }
+
+            override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+                // Never sign in over a connection that isn't safe.
+                handler.cancel()
+                show("This connection isn't secure, so Fitch stopped it. Check the phone's date and time, and avoid public Wi-Fi.")
+            }
         }
+        // Also check every second while this screen is open.
+        poll = object : Runnable {
+            override fun run() { checkSignedIn(); if (!saved) web.postDelayed(this, 1000) }
+        }
+        web.postDelayed(poll!!, 1000)
         web.loadUrl(if (site == Site.INSTAGRAM) "https://www.instagram.com/accounts/login/" else "https://m.facebook.com/login/")
     }
+
+    private lateinit var problem: android.widget.TextView
+    private var poll: Runnable? = null
+
+    private fun show(text: String) { problem.text = text; problem.visibility = android.view.View.VISIBLE }
 
     private fun allowed(host: String): Boolean {
         val h = host.lowercase()
@@ -117,7 +154,7 @@ class SignInActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (!saved) clearBrowser()
-        if (::web.isInitialized) { web.stopLoading(); web.destroy() }
+        if (::web.isInitialized) { poll?.let { web.removeCallbacks(it) }; web.stopLoading(); web.destroy() }
         super.onDestroy()
     }
 
@@ -125,4 +162,9 @@ class SignInActivity : ComponentActivity() {
         private const val SITE = "site"
         fun intent(context: Context, site: Site) = Intent(context, SignInActivity::class.java).putExtra(SITE, site.name)
     }
+}
+
+/** The in-app browser's name, made to look like the phone's normal Chrome-based browser. */
+object SignInUa {
+    fun browserLike(ua: String): String = ua.replace("; wv)", ")").replace(Regex("""Version/\d+(\.\d+)*\s"""), "")
 }

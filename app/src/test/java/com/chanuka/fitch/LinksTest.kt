@@ -72,3 +72,11 @@ class LinksTest {
         assertEquals(FbKind.POST, Links.parse("https://www.facebook.com/share/p/xyz/")!!.fb)
     }
 }
+
+class SignInUaTest {
+    @Test fun looksLikeNormalBrowser() {
+        val wv = "Mozilla/5.0 (Linux; Android 12; NOH-AN00 Build/HUAWEINOH-AN00; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/114.0.5735.196 Mobile Safari/537.36"
+        assertEquals("Mozilla/5.0 (Linux; Android 12; NOH-AN00 Build/HUAWEINOH-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.5735.196 Mobile Safari/537.36",
+            com.chanuka.fitch.auth.SignInUa.browserLike(wv))
+    }
+}

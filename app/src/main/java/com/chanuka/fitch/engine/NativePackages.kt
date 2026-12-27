@@ -74,6 +74,8 @@ object NativePackages {
         appendLine("Fitch ${runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull()}")
         appendLine("Phone: ${Build.MANUFACTURER} ${Build.MODEL}")
         appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})" + (harmony?.let { ", HarmonyOS $it" } ?: ""))
+        val webView = runCatching { android.webkit.WebView.getCurrentWebViewPackage() }.getOrNull()
+        appendLine("Web engine (for sign-in): ${webView?.packageName ?: "unknown"} ${webView?.versionName ?: ""}")
         appendLine("Processor types: ${Build.SUPPORTED_ABIS.joinToString()}; APK has: ${apkAbi(c) ?: "none"}")
         appendLine()
         appendLine("Native library folder:")
