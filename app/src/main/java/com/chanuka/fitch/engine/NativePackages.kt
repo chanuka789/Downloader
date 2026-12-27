@@ -76,6 +76,7 @@ object NativePackages {
         appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})" + (harmony?.let { ", HarmonyOS $it" } ?: ""))
         val webView = runCatching { android.webkit.WebView.getCurrentWebViewPackage() }.getOrNull()
         appendLine("Web engine (for sign-in): ${webView?.packageName ?: "unknown"} ${webView?.versionName ?: ""}")
+        appendLine("Early page script: " + if (runCatching { androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT) }.getOrDefault(false)) "supported" else "NOT supported")
         appendLine("Processor types: ${Build.SUPPORTED_ABIS.joinToString()}; APK has: ${apkAbi(c) ?: "none"}")
         appendLine()
         appendLine("Native library folder:")

@@ -84,7 +84,10 @@ class SignInActivity : ComponentActivity() {
                 if (noPasskeysLate) view.evaluateJavascript(SignInUa.NO_PASSKEYS, null)
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String) { view.evaluateJavascript(SignInUa.NO_PASSKEYS, null) }
+
             override fun onPageFinished(view: WebView, url: String) {
+                view.evaluateJavascript(SignInUa.NO_PASSKEYS, null)
                 bar.visibility = android.view.View.GONE
                 checkSignedIn()
             }
@@ -115,7 +118,18 @@ class SignInActivity : ComponentActivity() {
         } else noPasskeysLate = true
         // Also check every second while this screen is open.
         poll = object : Runnable {
-            override fun run() { checkSignedIn(); if (!saved) web.postDelayed(this, 1000) }
+            override fun run() {
+                checkSignedIn()
+                if (saved) return
+                web.evaluateJavascript(SignInUa.NO_PASSKEYS, null)
+                // Same page for 15 seconds while loading: offer a reload.
+                val now = web.url
+                if (now != lastUrl) { lastUrl = now; sameSince = System.currentTimeMillis() }
+                else if (web.progress < 100 && System.currentTimeMillis() - sameSince > 15_000 && problem.visibility != android.view.View.VISIBLE) {
+                    show("Stuck on this page? Tap here to reload it.")
+                }
+                web.postDelayed(this, 1000)
+            }
         }
         web.postDelayed(poll!!, 1000)
         web.loadUrl(if (site == Site.INSTAGRAM) "https://www.instagram.com/accounts/login/" else "https://m.facebook.com/login/")
@@ -124,6 +138,8 @@ class SignInActivity : ComponentActivity() {
     private lateinit var problem: android.widget.TextView
     private var poll: Runnable? = null
     private var noPasskeysLate = false
+    private var lastUrl: String? = null
+    private var sameSince = System.currentTimeMillis()
 
     private fun show(text: String) { problem.text = text; problem.visibility = android.view.View.VISIBLE }
 
@@ -178,9 +194,13 @@ class SignInActivity : ComponentActivity() {
 /** The in-app browser's name, made to look like the phone's normal Chrome-based browser. */
 object SignInUa {
     /** Runs before the page's own scripts: the page sees no passkey (WebAuthn) support. */
-    const val NO_PASSKEYS = """(function(){try{Object.defineProperty(window,'PublicKeyCredential',{value:undefined,configurable:false,writable:false});}catch(e){}
-try{if(navigator.credentials){var no=function(){return Promise.reject(new DOMException('Passkeys are not available here','NotAllowedError'));};
-Object.defineProperty(navigator.credentials,'get',{value:no});Object.defineProperty(navigator.credentials,'create',{value:no});}}catch(e){}})();"""
+    const val NO_PASSKEYS = """(function(){if(window.__fitchNoPk)return;window.__fitchNoPk=true;
+var no=function(){return Promise.reject(new DOMException('The operation either timed out or was not allowed.','NotAllowedError'));};
+var f=function(){return Promise.resolve(false);};
+try{var P=window.PublicKeyCredential;if(P){P.isUserVerifyingPlatformAuthenticatorAvailable=f;P.isConditionalMediationAvailable=f;if(P.getClientCapabilities)P.getClientCapabilities=function(){return Promise.resolve({});};}}catch(e){}
+try{var c=navigator.credentials;if(c){var g=c.get.bind(c),k=c.create.bind(c);
+Object.defineProperty(c,'get',{configurable:true,value:function(o){return (o&&o.publicKey)?no():g(o);}});
+Object.defineProperty(c,'create',{configurable:true,value:function(o){return (o&&o.publicKey)?no():k(o);}});}}catch(e){}})();"""
 
     fun browserLike(ua: String): String = ua.replace("; wv)", ")").replace(Regex("""Version/\d+(\.\d+)*\s"""), "")
 }
